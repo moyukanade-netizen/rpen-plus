@@ -1,0 +1,1 @@
+export function isSamplingEventSelected(session,hit){if(!session||!hit||session.focus!=='events')return false;const line=hit.lineIndex??session.lineIndex,key=hit.type+':'+hit.index;if(session.multiLineActive&&session.multiLineMode==='events')return session.multiEventSelection?.get(line)?.has(key)===true;return line===session.lineIndex&&session.eventSelection?.has(key)===true;}

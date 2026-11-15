@@ -1,0 +1,1 @@
+export function buildBindingIndex(lines,resolve){const index=new Map();lines.forEach((line,i)=>{const name=resolve(line.Texture);if(!index.has(name))index.set(name,[]);index.get(name).push(String(i));});return index;}

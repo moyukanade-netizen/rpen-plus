@@ -1,0 +1,1 @@
+export function freecamBounds(rect,viewport,divisor,center,scale){if(!(divisor>0)||!Number.isFinite(divisor))divisor=1;const width=viewport.width/divisor,height=viewport.height/divisor;return{left:rect.left+rect.width/2-width/2-center.x*scale,top:rect.top+rect.height/2-height/2+center.y*scale,width,height};}

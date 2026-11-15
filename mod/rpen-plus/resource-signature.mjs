@@ -1,0 +1,2 @@
+export function sameResources(a,b){if(!a||!b||a.chartName!==b.chartName||a.background!==b.background||a.entries.length!==b.entries.length)return false;return a.entries.every((e,i)=>e.name===b.entries[i].name&&e.bytes===b.entries[i].bytes);}
+export function resourceSignature(chart,assets,chartName,background,resolve){const names=[...new Set([background,...(chart.judgeLineList??[]).map(l=>l.Texture)].filter(Boolean))].sort();return{chartName,background,entries:names.map(name=>({name,bytes:resolve(assets,name,chartName)}))};}
