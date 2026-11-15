@@ -1,0 +1,62 @@
+import{parseStep}from'./edit-core.mjs';
+export function validateValue(key,value,state){
+ if(!(key in DEFAULTS.values)||typeof value!==typeof DEFAULTS.values[key]||typeof value==='number'&&!Number.isFinite(value))throw Error('设置值类型无效');
+ if(['holdLength','dechordStep'].includes(key))parseStep(value);
+ if(key==='lobbyServer'){const url=new URL(value);if(url.username||url.password||url.search||url.hash||!((url.protocol==='https:')||(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname))))throw Error('大厅地址须为HTTPS或本机HTTP地址');}
+ if(key==='quickCurveMode'&&!['double-ctrl','latched'].includes(value))throw Error('快捷曲线形态无效');
+ if(key==='rotationSamplingGrid'&&!['cartesian','polar'].includes(value))throw Error('旋转取样网格类型无效');
+ if(['eventStickShortcut','eventCutShortcut','parentsShortcut','intersectionShortcut','bpmShortcut','freecamResetShortcut','dechordShortcut','splitShortcut','clipboardShortcut','mergeShortcut','immersiveShortcut','holdTailKey','holdHeadKey'].includes(key)){if(value.trim()===''||value.toUpperCase()==='NONE')return value;const parts=value.toUpperCase().split('&').map(p=>p.replace(/^(LEFT|RIGHT)(CTRL|ALT|SHIFT)$/,'$2')),main=parts.pop();if(parts.some(p=>!['CTRL','ALT','SHIFT'].includes(p))||new Set(parts).size!==parts.length||!/^([A-Z0-9]|F(?:[1-9]|1[0-2])|SPACE|ENTER|ESCAPE|ESC|TAB|DELETE|BACKSPACE|INSERT|HOME|END|PAGEUP|PAGEDOWN|(?:ARROW(?:UP|DOWN|LEFT|RIGHT))|(?:LEFT|RIGHT|UP|DOWN)ARROW|LEFTBRACKET|RIGHTBRACKET|MINUS|COMMA|PERIOD|SLASH|BACKSLASH|SEMICOLON|QUOTE|TILDE|EQUAL)$/.test(main))throw Error("快捷键格式无效，请使用单键或 Ctrl／Alt／Shift 组合键");}
+ if(key==='divisionCount'&&(!Number.isSafeInteger(value)||value<0))throw Error('横线数量须为非负安全整数');
+  const ranges={splitLeadBeats:[0,1024],splitFitPrecision:[0.0001,10],splitFitDensity:[16,4096],splitFitSubdivisions:[2,8],gridCount:[2,Number.MAX_SAFE_INTEGER],bpmMin:[40,120],bpmMax:[120,600],bpmMaxSeconds:[20,180],intersectionDecimals:[0,6],holdRrTailOffset:[4,512]};
+ if(ranges[key]&&!(key==='gridCount'&&value===0)&&(value<ranges[key][0]||value>ranges[key][1]))throw Error("参数超出允许范围："+ranges[key].join('～'));
+ if(['splitFitDensity','splitFitSubdivisions','intersectionDecimals','holdRrTailOffset'].includes(key)&&!Number.isInteger(value))throw Error('此参数必须是整数');
+ if(key==='classicToolOrder'){const order=JSON.parse(value);if(!Array.isArray(order)||order.length>256||order.some(v=>typeof v!=='string'||v.length>200)||new Set(order).size!==order.length)throw Error('经典皮肤工具排布无效');}
+ if(key==='buttonShortcutBindings'){const map=JSON.parse(value);if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>200||value.length>262144)throw Error('按钮快捷键配置无效或超过200项');}
+ if(key==='batchShortcutBindings'){const map=JSON.parse(value);if(!map||typeof map!=='object'||Array.isArray(map)||Object.values(map).some(v=>typeof v!=='string'))throw Error('批量快捷键配置无效');}
+ return value;
+}
+export const FEATURES=[
+ ['audio-beat-tool','编辑','音频补白/裁切','按可改参考BPM给歌曲头尾加减数拍，生成实际WAV；只改音频，负拍数执行前确认'],
+ ['smooth-transitions','布局','更丝滑的切换','谱面库与谱面双向画面交接，侧栏与大厅渐显；不缩放编辑画面，支持减少动态效果'],
+ ['lobby','联机','联机大厅','全局聊天浮窗、大厅与多房间、账号或游客登录、聊天中的协作邀请；需连接大厅服务'],
+ ['button-shortcuts','编辑','自定义快捷键','给按钮录制快捷键；动态界面、皮肤和第三方模组不保证兼容'],
+ ['event-tool-shortcuts','编辑','事件工具快捷键','为黏合、切割事件配置快捷键，复用当前事件层的原生操作'],
+ ['overall-shift','批量工具','整体位移','按判定线、起始拍、音符与事件组合筛选整体移拍；多选右键直接位移'],
+ ['peak-suppression','预览','峰值压制','压低音乐与音效的过响峰值，工具栏按钮可切回原声对照'],
+ ['ctrl-curve','编辑','快捷曲线生成','双Ctrl两点为默认；可切持续预览：Ctrl首点后放置键确认尾点，右键切中间类型，Z加密度、X递减'],
+ ['batch-shortcuts','批量工具','批量编辑快捷键','为批量编辑列表中的每项操作配置快捷键，包括ToHold'],
+ ['toolbar-swap','布局','上下工具栏换位','交换编辑区上下工具栏，RPE Classic布局优先'],
+ ['mod-manager-ui','布局','模组管理界面增强',"在模组管理窗口支持搜索名称／作者／ID、按状态与来源筛选、按需展开源码，并支持检查外部模组市场更新"],
+ ['preview-zoom','预览',"Shift＋滚轮预览缩放","在预览画面按住 Shift 滚动鼠标滚轮，按编辑器原生比例缩放视图"],
+ ['new-chart','批量工具','新谱面初始化浮窗',"新建谱面时可填写名称、BPM、偏移、初始线数与音频／背景素材；各项均可留空"],
+ ['rpe-compat','布局','RPE Classic · 经典编辑布局优化适配',"自定义经典皮肤右侧工具顺序，默认沿用当前优化排布；适配数字输入与原生风格入口"],
+ ['direct-sampling','编辑','双击事件直接取样',"选中事件后左键双击进入预览取样（兼容 Ctrl＋双击）；预览内左键写 end、右键写 start（均吸附），旋转在第二参考点按左／右键写入"],
+ ['numeric-selectors','编辑','数字选择输入',"在长数字下拉列表与判定线选择旁提供输入框，支持直接输入数值或线号"],
+ ['note-toggles','编辑','方向与真假横向按钮',"将音符属性面板中的方向（上方／下方）与真假下拉框替换为横向并排按钮"],
+ ['freecam','预览','Freecam',"Ctrl＋左拖平移，Shift＋左拖绕原点旋转；点击复位还原视角"],
+ ['clipboard','Esc与剪贴板','剪贴板快捷键',"使用自定义快捷键一键清空编辑器剪贴板"],
+ ['tohold','批量工具','ToHold',"将所选音符批量转换为指定拍长的 Hold"],
+ ['dechord','批量工具',"去双押","对所选同拍音符保留最左侧音符，其余按设定步长依次后移"],
+ ['selection-green','编辑','选中音符变绿',"在编辑时间轴将已选中的音符高亮为绿色，可在参数中开启外框描边"],
+ ['overlap-fan','编辑','近重叠音符错开',"在时间轴上自动错开近重叠的 Tap／Flick／Drag 显示与点选位置，Hold 保持原状"],
+ ['custom-easing','编辑','自定义曲线与速度缓动',"在曲线音符生成与 speed 事件中支持自定义缓动曲线与区间截取"],
+ ['easing-drag','编辑','拖动截取边界',"在事件缓动预览图上拖动左右边界，实时调整截取范围，松开完成"],
+ ['time-zoom','预览','扩展播放倍速',"为播放倍速菜单增加 1/64～1/8 与 4～32 倍速；当前音频环境不支持时自动回退并提示"],
+ ['parents','批量工具','批量绑定父线',"为多条子线批量指定父线或解除绑定，支持线号表达式筛选与循环引用检查"],
+ ['grid-lines','编辑','扩展横/竖线限制',"解除 100／10000 横线数量上限；高密度网格按可见像素绘制，实际吸附精度不变"],
+ ['performance','性能',"素材库索引与缩略图加载","建立判定线图片素材绑定索引，并对素材库缩略图启用延迟加载"],
+ ['merge-shortcut','快捷键','多线合并快捷键',"在多线音符视图下按快捷键快速切换合并显示状态"],
+ ['visibility','预览','显示控制',"在预览画面提供 Line Visible、Hide Unselected、Hide Note 三个显示切换按钮"],
+ ['esc-preview','Esc与剪贴板',"Esc 编辑切回预览","在编辑界面按 Esc 保持当前时间切回预览，不打断输入框与弹窗操作"],
+ ['immersive','布局','沉浸模式入口','预览铺底，左侧音符/事件双列编辑，工具浮窗'],
+ ['split','批量工具','一键拆线',"正常拆或绑线拆；绑线支持速度积分拟合与 Hold 倒置，精度等数值在可选参数中调整"],
+ ['ab-buttons','预览','预览播放／编辑播放按钮',"提供“预览播放”与“编辑播放／停止”快捷按钮；RPE 经典皮肤或旧模组已提供时自动跳过"],
+ ['intersection','批量工具','交点测量',"计算指定拍数下两条判定线的交点坐标，支持一键复制与保存记录"],
+ ['bpm','批量工具','测速助手',"分析当前谱面音频并给出倍频候选值，手动确认后写入 BPM"],
+ ['hold-decoration','预览','端点花饰',"在音符编辑区按快捷键放置 Hold 头／尾花饰，支持导出兼容 PEZ"],
+ ['line-shortcut','快捷键','Ctrl＋数字选线',"按住 Ctrl 加数字键快速选线，兼容连续输入多位数字线号"],
+ ['line-shortcut-edit','快捷键','选线后直接进入编辑',"在预览界面按 Ctrl＋数字选线后，自动切回该判定线的编辑视图"]
+].map(([id,group,title,description])=>({id,group,title,description,default:false}));
+export const DEFAULTS={version:1,features:Object.fromEntries(FEATURES.map(f=>[f.id,f.default])),values:{splitLeadBeats:4,splitFitPrecision:0.01,splitFitDensity:256,splitFitSubdivisions:2,classicToolOrder:'[]',quickCurveMode:'double-ctrl',lobbyServer:'https://lobby.concertor.uk',buttonShortcutBindings:'{}',eventStickShortcut:'',eventCutShortcut:'',rotationSamplingGrid:'cartesian',batchShortcutBindings:'{}',parentsShortcut:'',intersectionShortcut:'',bpmShortcut:'CTRL&SHIFT&B',holdLength:'1/4',freecamResetShortcut:'CTRL&ALT&R',dechordShortcut:'CTRL&ALT&D',dechordStep:'1/10000',splitShortcut:'CTRL&ALT&S',clipboardShortcut:'ALT&X',mergeShortcut:'CTRL&ALT&M',immersiveShortcut:'CTRL&ALT&F',divisionCount:0,gridCount:0,selectionOutline:false,zoom:500,playbackRate:1,bpmMin:60,bpmMax:400,bpmRound:true,bpmMaxSeconds:90,intersectionDecimals:3,holdTailKey:'CTRL&R',holdHeadKey:'SHIFT&R',holdRrTailOffset:64}};
+export function loadSettings(raw){const result=structuredClone(DEFAULTS);if(raw&&typeof raw==='object'){if(raw.legacyTools&&typeof raw.legacyTools==='object'&&!Array.isArray(raw.legacyTools))result.legacyTools=structuredClone(raw.legacyTools);for(const f of FEATURES)if(typeof raw.features?.[f.id]==='boolean')result.features[f.id]=raw.features[f.id];for(const k of Object.keys(result.values)){const v=raw.values?.[k];if(typeof v===typeof result.values[k]){try{validateValue(k,v,result);result.values[k]=v;}catch{}}}}return result;}
+export function createSettings(api){const state=loadSettings(api.storage.read({})),listeners=new Set();return{state,get:id=>state.features[id]===true,value:key=>state.values[key],set(id,value){if(!FEATURES.some(f=>f.id===id)||typeof value!=='boolean')throw Error('未知功能设置');state.features[id]=value;api.storage.write(state);for(const fn of listeners)fn(id);},setValue(key,value){validateValue(key,value,state);state.values[key]=value;api.storage.write(state);for(const fn of listeners)fn(key);},onChange(fn){listeners.add(fn);return()=>listeners.delete(fn);}};}
