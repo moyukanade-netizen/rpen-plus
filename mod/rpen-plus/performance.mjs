@@ -3,6 +3,7 @@ import{assetPath,assetBytes,resourceReferences}from'@rpen/platform/files.mjs';
 import{LinePanel}from'@rpen/ui/line-panel.mjs';
 import{resourceSignature,sameResources}from'./resource-signature.mjs';
 import{buildBindingIndex}from'./asset-index.mjs';
+import{installLargeImageThumbnails}from'./large-image-thumbnails.mjs';
 export function installPerformance(api){
  const active=new WeakMap();
  const lookup=api.patch(AssetLibraryPanel.prototype,'boundLines',original=>function(name){const index=active.get(this);return index?(index.get(name)??[]).slice():original.call(this,name);});
@@ -15,5 +16,6 @@ export function installPerformance(api){
   try{return original.apply(this,args);}finally{this.afterTexture=afterTexture;}
  }));
  const thumbnails=api.patch(LinePanel.prototype,'render',original=>function(...args){const descriptor=Object.getOwnPropertyDescriptor(document,'createElement'),create=document.createElement;document.createElement=function(tag,...rest){const element=create.call(this,tag,...rest);if(String(tag).toLowerCase()==='img'){element.loading='lazy';element.decoding='async';}return element;};try{return original.apply(this,args);}finally{if(descriptor)Object.defineProperty(document,'createElement',descriptor);else delete document.createElement;}});
- return()=>{thumbnails();for(const undo of guards.reverse())undo();render();lookup();};
+ const largeThumbnails=installLargeImageThumbnails(api);
+  return()=>{largeThumbnails();thumbnails();for(const undo of guards.reverse())undo();render();lookup();};
 }

@@ -3,8 +3,7 @@ import { TempoMap } from '@rpen/core/tempo.mjs';
 import { SceneRuntime } from '@rpen/core/scene.mjs';
 import { EventTrack } from '@rpen/core/events.mjs';
 import { FIT_DEFAULTS, validateFit, speedLayers, trajectoryCuts, fitTrajectory, controlCuts, fitEvent } from './fit-core.mjs';
-// Original speed intervals must survive final window trimming: changing nonlinear
-// intervals changes the host's numerical integral. This set never reaches JSON.
+import { preflightTargets, checkGenerated } from './conflicts.mjs';
 const preservedSpeeds = new WeakSet();
 function installSpeeds(destination, source, tempo, hit = null) {
   for (const layer of speedLayers(source, tempo, hit)) {
@@ -51,6 +50,7 @@ function clampEvents(value, tempo, factor, endBeat) {
 function hiddenChild(source, parent, tempo, duration) {
   const child = clone(source), endBeat = tempo.beat(duration, source.bpmfactor ?? 1);
   Object.assign(child, { Name: `${source.Name ?? 'Line'} split`, father: parent, rotateWithFather: true, notes: [], numOfNotes: 0 });
+  delete child._rpeCollabId;
   child.eventLayers = [emptyLayer(endBeat)];
   installSpeeds(child, source, tempo);
   for (const [key, events] of Object.entries(child.extended ?? {})) {
@@ -64,7 +64,6 @@ function check(chart, entries, o) {
   if (!Number.isFinite(o.leadBeats) || o.leadBeats < 0 || o.leadBeats > 1024) throw Error("提前下落拍数必须为 0 至 1024");
   validateFit(o);
   if (typeof o.reverseHold !== 'boolean' || (o.reverseHold && o.mode !== 'bound')) throw Error('Hold 倒置仅支持绑线拆');
-  if (o.reverseHold && o.destination === 'existing' && entries.some(e => chart.judgeLineList[e.lineIndex]?.notes?.[e.index]?.type === 2) && chart.judgeLineList[o.targets[0]]?.notes?.length) throw Error('Hold 倒置请使用新建线或空的已有线，避免影响目标线原有音符');
   const keys = new Set();
   for (const e of entries) {
     if (!Number.isInteger(e.lineIndex) || !Number.isInteger(e.index) || !chart.judgeLineList[e.lineIndex]?.notes?.[e.index]) throw Error("所选音符数据无效");
@@ -76,7 +75,7 @@ function check(chart, entries, o) {
     if (o.targets.length !== (o.group === 'together' ? 1 : entries.length)) throw Error("所选目标线数量与拆分音符数不匹配");
     if (o.targets.some(index => !Number.isInteger(index) || !chart.judgeLineList[index])) throw Error("所选目标判定线无效");
   }
-  if (o.mode === 'bound' && entries.length > 1 && (o.group !== 'individual' || o.destination !== 'new')) throw Error("多选音符使用绑线拆时，仅支持“所有音符单独拆线”并“拆至新建线”");
+  if (o.mode === 'bound' && entries.length > 1 && o.group !== 'individual') throw Error('多选音符使用绑线拆时，请选择所有音符单独拆线');
 }
 function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, duration, o) {
   const reverseHold = o.reverseHold;
@@ -104,8 +103,7 @@ function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, dur
     let cuts = trajectoryCuts(source, sourceChart, tempo, from, until);
     cuts = controlCuts(runtime, entry, tempo, factor, cuts, o);
     segments = fitTrajectory(endpoint, cuts, tempo, factor, o);
-  } else segments = [{ a: from, b: until, first, last }];
-  // A leading constant overrides the zero baseline, including a zero-length lead.
+  } else segments = [{ a: from, b: until > from ? until : Math.max(from + 1, endBeat), first, last }];
   for (const [key, axis] of [['moveXEvents', 'x'], ['moveYEvents', 'y']]) {
     layer[key].push(event(first[axis], first[axis], 0, from));
     for (const s of segments) layer[key].push(event(s.first[axis], s.last[axis], s.a, s.b));
@@ -116,8 +114,6 @@ function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, dur
   const moved = clone(note);
   if (note.type !== 2) { moved.speed = 0; moved.positionX = 0; }
   if (reverseHold && note.type === 2) {
-    // Swap the actual head/tail coordinates, retaining valid chronological hit times.
-    // The local offset compensates the negated note speed, including yOffset.
     const finish = beatValue(note.endTime), speed = note.speed ?? 1;
     const startFloor = runtime.floor(tempo.seconds(hit, factor));
     const endFloor = runtime.floor(tempo.seconds(finish, factor));
@@ -136,6 +132,7 @@ function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, dur
 export function splitNotes(chart, entries, options = {}) {
   const o = { group: 'together', destination: 'new', targets: [], mode: 'normal', leadBeats: 4, reverseHold: false, ...FIT_DEFAULTS, ...options };
   check(chart, entries, o);
+  preflightTargets(chart, entries, o);
   const tempo = new TempoMap(chart.BPMList), output = clone(chart);
   const duration = chartDuration(chart, tempo, o.durationSeconds);
   const ordered = [...entries].sort((a, b) => tempo.seconds(chart.judgeLineList[a.lineIndex].notes[a.index].startTime, chart.judgeLineList[a.lineIndex].bpmfactor ?? 1) - tempo.seconds(chart.judgeLineList[b.lineIndex].notes[b.index].startTime, chart.judgeLineList[b.lineIndex].bpmfactor ?? 1));
@@ -153,6 +150,15 @@ export function splitNotes(chart, entries, options = {}) {
     }
     if (o.destination === 'new') { output.judgeLineList.push(hiddenChild(source, first.lineIndex, tempo, duration)); created.push(targetIndex); }
     const destination = output.judgeLineList[targetIndex];
+    if(o.mode==='bound' && o.destination==='existing') {
+      // Match every new-child runtime property (cover, texture, controls, etc.).
+      // Keep only the selected target's display identity; its content passed preflight.
+      const name=destination.Name, group=destination.Group, identity=destination._rpeCollabId, inherited=hiddenChild(source,first.lineIndex,tempo,duration);
+      for(const key of Object.keys(destination)) delete destination[key];
+      Object.assign(destination,inherited,{Name:name});
+      if(group!==undefined) destination.Group=group;
+      if(identity!==undefined) destination._rpeCollabId=identity;
+    }
     if (o.mode === 'bound') additions.set(targetIndex, [bind(chart, first.lineIndex, first.index, destination, tempo, o.leadBeats, duration, o)]);
     else {
       const moved = group.map(e => {
@@ -205,6 +211,7 @@ export function splitNotes(chart, entries, options = {}) {
     visit(line.extended);
     if(o.mode==='bound')line.extended.inclineEvents=[baseline()];
   }
+  if(o.mode==='bound') for(const index of eventTargets) checkGenerated(output.judgeLineList[index],index,e=>preservedSpeeds.has(e));
   for (const index of new Set([...entries.map(e => e.lineIndex), ...destinations])) {
     const line = output.judgeLineList[index]; line.notes.sort(sort); line.numOfNotes = line.notes.length;
   }

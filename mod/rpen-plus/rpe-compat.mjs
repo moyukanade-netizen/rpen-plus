@@ -1,5 +1,4 @@
 import { installClassicToolLayout } from './classic-tool-layout.mjs';
-
 const PAIRS = [
   ['#clipboard-history', '#bpm'],
   ['#note-tracking-tool', '#metadata'],

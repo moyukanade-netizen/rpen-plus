@@ -4,7 +4,8 @@ const finite = value => typeof value === 'number' && Number.isFinite(value);
 export function installLobbyWindow({ toggle, panel, storage, window: win = globalThis.window }) {
   if (!win?.addEventListener || !toggle?.getBoundingClientRect || !panel?.ownerDocument?.createElement) return () => {};
   const cleanups = [], handles = [], originals = new Map();
-  let disposed = false, gesture = null, suppressClick = false, position = null, size = null;
+  let disposed = false, floating = true, gesture = null, suppressClick = false, position = null, size = null;
+  const restore = element => { for (const [key, value] of originals.get(element) ?? []) element.style[key] = value; };
   const view = () => ({ width: Math.max(16, win.innerWidth || 16), height: Math.max(16, win.innerHeight || 16) });
   const on = (target, type, fn, options) => { target.addEventListener(type, fn, options); cleanups.push(() => target.removeEventListener(type, fn, options)); };
   const style = (element, values) => {
@@ -23,7 +24,9 @@ export function installLobbyWindow({ toggle, panel, storage, window: win = globa
     return { rect, maxX: Math.max(8, viewport.width - rect.width - 8), maxY: Math.max(8, viewport.height - rect.height - 8) };
   };
   const placeButton = () => {
+    if (!floating) return;
     const { rect, maxX, maxY } = buttonBounds();
+    if (!rect.width || !rect.height) return;
     if (!position) position = { xRatio: maxX > 8 ? clamp((rect.left - 8) / (maxX - 8), 0, 1) : 0, yRatio: maxY > 8 ? clamp((rect.top - 8) / (maxY - 8), 0, 1) : 0 };
     style(toggle, { left: `${8 + position.xRatio * (maxX - 8)}px`, top: `${8 + position.yRatio * (maxY - 8)}px`, right: 'auto', bottom: 'auto' });
   };
@@ -41,24 +44,34 @@ export function installLobbyWindow({ toggle, panel, storage, window: win = globa
     setSize(size?.width ?? 900, size?.height ?? 700, panel.hidden ? null : panel.getBoundingClientRect());
   };
   const stop = event => event.stopPropagation();
-  const finish = (event, cancelled = false) => {
-    if (!gesture || event.pointerId !== gesture.id) return;
+  const endGesture = (cancelled = false) => {
     const current = gesture; gesture = null;
     try { current.target.releasePointerCapture?.(current.id); } catch {}
-    event.stopPropagation();
-    if (current.kind === 'toggle') suppressClick = current.moved || cancelled;
+    if (current.kind === 'toggle') {
+      suppressClick = current.moved || cancelled;
+      toggle.setAttribute('data-dragging', 'false');
+    }
     if (cancelled) {
       position = current.position; size = current.size;
       if (current.kind === 'toggle') placeButton();
       else setSize(size.width, size.height, current.rect);
     } else if (current.moved) save();
   };
+  const finish = (event, cancelled = false) => {
+    if (!gesture || event.pointerId !== gesture.id) return;
+    event.stopPropagation();
+    endGesture(cancelled);
+  };
   const move = event => {
     if (!gesture || event.pointerId !== gesture.id) return;
     const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
     event.stopPropagation();
-    if (!gesture.moved && Math.hypot(dx, dy) <= 5) return;
-    gesture.moved = true; event.preventDefault();
+    if (!gesture.moved) {
+      if (Math.hypot(dx, dy) <= 5) return;
+      if (gesture.kind === 'toggle') toggle.setAttribute('data-dragging', 'true');
+      gesture.moved = true;
+    }
+    event.preventDefault();
     if (gesture.kind === 'toggle') {
       const { maxX, maxY } = buttonBounds();
       position = { xRatio: maxX > 8 ? (clamp(gesture.rect.left + dx, 8, maxX) - 8) / (maxX - 8) : 0, yRatio: maxY > 8 ? (clamp(gesture.rect.top + dy, 8, maxY) - 8) / (maxY - 8) : 0 };
@@ -67,8 +80,11 @@ export function installLobbyWindow({ toggle, panel, storage, window: win = globa
   };
   const begin = (event, target, kind) => {
     event.stopPropagation();
+    if (kind === 'toggle') {
+      if (event.isPrimary !== false && (event.button == null || event.button === 0)) suppressClick = false;
+      if (!floating) return;
+    }
     if (gesture || event.isPrimary === false || event.button != null && event.button !== 0) return;
-    if (kind === 'toggle') suppressClick = false;
     const rect = target === toggle ? toggle.getBoundingClientRect() : panel.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     gesture = { id: event.pointerId, target, kind, x: event.clientX, y: event.clientY, rect, moved: false, position: { ...position }, size: { ...size } };
@@ -83,6 +99,7 @@ export function installLobbyWindow({ toggle, panel, storage, window: win = globa
     else if (!pointerClick) suppressClick = false;
   }, true);
   for (const type of ['keydown', 'keyup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu']) on(toggle, type, stop);
+  on(toggle, 'lostpointercapture', event => finish(event, true));
   for (const kind of ['e', 's', 'se']) {
     const handle = panel.ownerDocument.createElement('button'); handle.type = 'button';
     handle.className = `lobby-resize-handle lobby-resize-${kind}`; handle.setAttribute('data-resize', kind);
@@ -112,11 +129,24 @@ export function installLobbyWindow({ toggle, panel, storage, window: win = globa
   if (win.ResizeObserver) { observer = new win.ResizeObserver(placeButton); observer.observe(toggle); }
   if (win.MutationObserver) { visibility = new win.MutationObserver(() => { if (!panel.hidden) fit(); }); visibility.observe(panel, { attributes: true, attributeFilter: ['hidden'] }); }
   fit();
-  return () => {
+  function dispose() {
     if (disposed) return; disposed = true;
-    if (gesture) { try { gesture.target.releasePointerCapture?.(gesture.id); } catch {} gesture = null; }
+    if (gesture) endGesture(true);
     for (const cleanup of cleanups) cleanup();
     observer?.disconnect(); visibility?.disconnect(); for (const handle of handles) handle.remove();
-    for (const [element, values] of originals) for (const [key, value] of values) element.style[key] = value;
+    for (const element of originals.keys()) restore(element);
+    toggle.removeAttribute?.('data-dragging');
+  }
+  dispose.setFloating = enabled => {
+    if (disposed || floating === enabled) return;
+    floating = enabled;
+    if (!floating) {
+      if (gesture?.kind === 'toggle') endGesture(true);
+      restore(toggle);
+    } else {
+      style(toggle, { touchAction: 'none' });
+      placeButton();
+    }
   };
+  return dispose;
 }

@@ -9,10 +9,6 @@ html[data-rpp-navigation]::view-transition-new(root){animation-name:rpp-navigati
 @keyframes rpp-navigation-out{from{opacity:1}to{opacity:0}}
 @keyframes rpp-navigation-in{from{opacity:0}to{opacity:1}}
 `;
-
-// Keep the old frame for the browser's snapshot, then apply the host's latest
-// visibility requests together. Host reads see their requested state immediately.
-// No live element, canvas bitmap, renderer, or layout transform is modified.
 export function installNavigationTransition(api, settings) {
   const doc = globalThis.document, win = doc?.defaultView ?? globalThis;
   if (!doc?.documentElement || !api.editor || typeof doc.startViewTransition !== 'function') return () => {};
@@ -30,7 +26,7 @@ export function installNavigationTransition(api, settings) {
   };
   const stop = () => {
     const prior = current;
-    current = null; // Late callbacks from skipped captures cannot apply new requests.
+    current = null;                                                                   
     flush();
     try { prior?.transition?.skipTransition(); } catch {}
   };
@@ -44,7 +40,6 @@ export function installNavigationTransition(api, settings) {
         record.pending = false;
       });
       record.transition = transition;
-      // A rejected capture still must commit the host's visibility requests.
       Promise.resolve(transition.updateCallbackDone).catch(() => {
         if (current === record) { flush(); record.pending = false; }
       });

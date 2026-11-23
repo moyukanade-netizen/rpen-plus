@@ -1,5 +1,4 @@
 import { beatValue, fromNumber } from '@rpen/core/beat.mjs';
-
 export const FIT_DEFAULTS = { speedFit: true, fitPrecision: .01, fitDensity: 256, fitSubdivisions: 2 };
 const MAX_EVENTS = 20000, MAX_SAMPLES = 1000000;
 export function validateFit(o) {
@@ -10,9 +9,6 @@ export function validateFit(o) {
   if (o.fitSubdivisions > o.fitDensity) throw Error('拟合细分数不能超过拟合密度');
 }
 export const fitEvent = (start, end, a, b) => ({ startTime: fromNumber(a, 1000000000), endTime: fromNumber(b, 1000000000), start, end, easingType: 1, easingLeft: 0, easingRight: 1, bezier: 0, bezierPoints: [0, 0, 1, 1], linkgroup: 0 });
-
-// Preserve the original integration intervals as well as every easing/custom field.
-// Reparameterizing a nonlinear speed event changes the host's 20-step quadrature.
 export function speedLayers(source, tempo, hit = null) {
   const factor = source.bpmfactor ?? 1, layers = [];
   const count = (source.eventLayers ?? []).reduce((n, layer) => n + (layer?.speedEvents?.length ?? 0), 0);
@@ -33,13 +29,11 @@ export function speedLayers(source, tempo, hit = null) {
     });
     const first = [...events].sort((a, b) => beatValue(a.startTime) - beatValue(b.startTime))[0];
     if (!before.length && first && hit > 0) before.push(fitEvent(-first.start, -first.start, 0, hit));
-    // A later zero event overrides the original tail without changing its easing.
     before.push(fitEvent(0, 0, hit, Math.max(hit + 1, tempo.beat(tempo.seconds(hit, factor) + 1, factor))));
     layers.push({ speedEvents: before });
   }
   return layers;
 }
-
 export function trajectoryCuts(source, chart, tempo, from, until) {
   const factor = source.bpmfactor ?? 1, cuts = [from, until];
   for (const layer of source.eventLayers ?? []) for (const events of Object.values(layer ?? {})) if (Array.isArray(events)) for (const e of events) {
@@ -53,9 +47,6 @@ export function trajectoryCuts(source, chart, tempo, from, until) {
   for (const p of tempo.points) cuts.push(p.beat, tempo.beat(p.seconds, factor));
   return [...new Set(cuts.filter(b => Number.isFinite(b) && b >= from && b <= until))].sort((a, b) => a - b);
 }
-
-// Error is checked against real runtime samples, in chart coordinate units.
-// This is a sampled numerical tolerance, not a proof for arbitrary user curves.
 export function fitTrajectory(sample, cuts, tempo, factor, o, label = '速度拟合') {
   const result = [], cache = new Map(); let evaluations = 0;
   const get = b => {
@@ -91,7 +82,6 @@ export function fitTrajectory(sample, cuts, tempo, factor, o, label = '速度拟
   if (!result.length && cuts.length) get(cuts[0]);
   return result;
 }
-
 export function controlCuts(runtime, noteEntry, tempo, factor, cuts, o) {
   const points = [...(runtime.line.posControl ?? []), ...(runtime.line.yControl ?? [])].map(p => p.x).filter(Number.isFinite);
   if (!points.length) return cuts;

@@ -1,4 +1,3 @@
-// Stable identifiers are persisted; labels are only used to present the tools.
 export const CLASSIC_TOOL_PAIRS = [
   ['id:clipboard-history', 'id:bpm'],
   ['id:note-tracking-tool', 'id:metadata'],
@@ -52,8 +51,6 @@ export function installClassicToolLayout(api, settings, requestRefresh = () => {
   function close() { const owned = dialog; dialog = null; owned?.remove(); }
   function restore() {
     for (const entry of entries) {
-      // A skin can reclaim its native controls before removing its home. Never
-      // pull those controls back into a detached home or revive removed tools.
       if (entry.anchor.isConnected && entry.node.isConnected && entry.node.parentNode === entry.destination)
         entry.anchor.before(entry.node);
       entry.anchor.remove();
@@ -83,7 +80,6 @@ export function installClassicToolLayout(api, settings, requestRefresh = () => {
     const byKey = new Map(entries.map(entry => [entry.key, entry]));
     currentOrder().forEach((key, index) => {
       const entry = byKey.get(key), target = entries[index];
-      // Inserting only when necessary keeps the host and our observer quiet.
       if (entry.node.parentNode !== target.slot) target.anchor.after(entry.node);
       entry.destination = target.slot;
     });

@@ -8,7 +8,6 @@ html[data-rpp-smooth] dialog.rpp-panel[open],
 html[data-rpp-smooth] .rpen-plus-lobby .lobby-content::before{animation:none!important}
 [data-rpp-smooth-closing]{pointer-events:none!important}
 `;
-
 export function installSmoothTransitions(api, settings) {
   const doc = globalThis.document, win = doc?.defaultView ?? globalThis;
   if (!doc?.documentElement || !api.editor) return () => {};
@@ -32,7 +31,7 @@ export function installSmoothTransitions(api, settings) {
       const value = win.getComputedStyle?.(node)?.opacity;
       const number = value == null || value === '' ? NaN : Number(value);
       if (Number.isFinite(number)) return Math.max(0, Math.min(1, number));
-    } catch { /* A host without computed styles can use the stable alpha baseline. */ }
+    } catch {                                                                         }
     return fallback;
   };
   const play = (node, from, to, duration, phase = 'enter', done = () => {}) => {
@@ -47,7 +46,6 @@ export function installSmoothTransitions(api, settings) {
         animations.delete(node);
         node.removeAttribute('data-rpp-transition');
       }
-      // Commit native hidden before releasing the held final closing frame.
       try { done(); } finally { animation.cancel(); }
     } };
     animations.set(node, record);
@@ -108,8 +106,6 @@ export function installSmoothTransitions(api, settings) {
     gates.delete(node);
   };
   const watch = node => {
-    // A prior native-hidden mutation can arrive after the setter starts closing.
-    // Semantic hidden is already true, but its held fade must finish normally.
     if (gates.get(node)?.closing) return;
     const next = visible(node), previous = seen.get(node) ?? false;
     seen.set(node, next);
@@ -119,7 +115,6 @@ export function installSmoothTransitions(api, settings) {
   const discover = node => {
     if (!node || node.nodeType === 3) return;
     if (node.matches?.(LOBBY)) { register(node); seen.set(node, visible(node)); }
-    // Text edits and empty inline nodes must not trigger subtree scans.
     if (node.nodeType !== 1 || !(node.childElementCount > 0) || !['DIV', 'SECTION', 'MAIN', 'ASIDE'].includes(node.tagName)) return;
     for (const child of node.querySelectorAll?.(LOBBY) ?? []) { register(child); seen.set(child, visible(child)); }
   };
@@ -164,7 +159,6 @@ export function installSmoothTransitions(api, settings) {
       if (markerOwned) { root.removeAttribute('data-rpp-smooth'); markerOwned = false; }
     }
   };
-  // Hosts with MutationObserver need no editor-state subscriptions or repeated queries.
   if (!Observer) {
     const stateChanged = () => { if (active()) for (const node of doc.body?.querySelectorAll?.(TRACKED) ?? []) watch(node); };
     for (const name of ['editor:state', 'editor:chart']) offs.push(api.on(name, stateChanged));

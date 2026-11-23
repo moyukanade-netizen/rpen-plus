@@ -11,20 +11,24 @@ const USAGE = {
   'new-chart': "点击新建谱面时打开初始化浮窗，按需填写项目并确认；留空项使用默认值。",
   'rpe-compat': "RPE Classic · 经典编辑布局优化适配：可自定义右侧工具顺序，首次使用沿用原先优化排布；可保存排序或恢复默认，并适配数字输入控件。",
   'direct-sampling': "先选中移动或旋转事件，再左键双击进入取样（兼容 Ctrl＋双击进入 start）。进入预览取样后，左键确认写 end、右键确认写 start，均按吸附网格对齐；旋转先取第一个参考点，再在第二个参考点用左／右键决定写 end／start；取样浮层可切换直角／圆形网格，吸附跟随当前可见格线。",
-  'numeric-selectors': "在长数字下拉列表或判定线选择旁直接输入目标数值或线号，回车确认。",
+  'numeric-selectors': "在数字列表、设置数值拖条和多线单线宽度旁直接输入，回车确认。",
+  'multi-line-pan': "在多线编辑区空白处拖动鼠标平移所有列；默认左键，可改中键或右键，可一键居中或复位。", 
   'note-toggles': "在音符属性面板直接点击“上方／下方”与“真实／虚假”横向按钮切换属性。",
   freecam: "Ctrl＋左键拖动平移镜头；Shift＋左键拖动绕谱面原点旋转；点击“Freecam 复位”还原。",
   clipboard: "按下方设置的快捷键一键清空剪贴板。",
   tohold: "选中音符后点击批量工具中的 ToHold，按参数区设定的拍长转换为 Hold。",
   dechord: "选中音符后右键打开时间轴菜单运行“RPEN++ 去双押”：保留同拍最左侧音符，其余按设定步长依次后移。",
   'selection-green': "在编辑时间轴将选中音符高亮为绿色；可在上方“可选参数”中开启选中描边。",
-  'overlap-fan': "在编辑时间轴自动错开显示近重叠的 Tap／Flick／Drag 以便点选（不改动谱面时间与位置，Hold 保持原状）。",
+  'overlap-fan': "在编辑时间轴自动错开显示近重叠的 Tap／Flick／Drag 以便点选。",
   'custom-easing': "在曲线音符生成面板或 speed 事件中使用自定义缓动曲线与截取区间。",
   'easing-drag': "在事件属性面板的缓动预览图上拖动左右边界，实时调整截取范围，松开即完成。",
   'time-zoom': "在播放倍速下拉菜单中选择扩展倍速（1/64x～32x）；若当前音频环境不支持会自动回退并提示。",
   parents: "在谱面工具侧栏打开“批量绑定父线”，选择父线并通过列表或表达式批量指定子线。",
-  'grid-lines': "在横线数量输入框填写所需细分线数；高密度网格将按可见像素优化绘制，不影响实际吸附精度。",
-  performance: "建立判定线图片素材绑定索引，并对素材库缩略图启用延迟加载。",
+  'grid-lines': "在横线数量输入框填写所需细分线数；高密度网格将按可见像素优化绘制。",
+  'rpe-preview': "默认关闭。完整预览使用 WebGL 绘制背景、判定线、Note 和 Hold。遇到不兼容效果时切回原生预览；与 GPU 判定线加速二选一。",
+  'gpu-preview': "默认关闭。完整预览的静态同纹理判定线成组染色。启用溢出画面或遇到活跃特效、空间工具及不兼容绘制时走原生。",
+  'shader-warmup': "默认关闭。打开完整预览，在内置特效生效前暂停并停留，空闲时尝试预热。直接跳进生效段仍可能卡顿。",
+  performance: "建立判定线贴图索引；素材列表、详情和贴图选择为超大静态 PNG 生成小图。", 
   'merge-shortcut': "在多线音符编辑视图下，按下方设置的快捷键切换合并显示。",
   visibility: "在预览区通过 Line Visible、Hide Unselected、Hide Note 按钮快速切换判定线与音符的显示状态。",
   'esc-preview': "在编辑界面按 Esc 保持当前时间切回预览；若焦点在输入框或弹窗内则优先取消输入或关闭弹窗。",
@@ -33,7 +37,7 @@ const USAGE = {
   'ab-buttons': "在顶部工具栏使用“预览播放”与“编辑播放／停止”按钮快速切换播放状态（RPE 经典皮肤或旧模组已提供时自动跳过）。",
   intersection: "在谱面工具面板打开“交点测量”，输入拍数并选择两条判定线以计算、复制或保存交点坐标。",
   bpm: "点击“测 BPM”或按 Ctrl+Shift+B 分析当前谱面音频，在候选值中确认后再写入 BPM。",
-  'hold-decoration': "将鼠标移至音符编辑区，按下方设置的头部／尾部快捷键放置 Hold 端点花饰，支持在设置或工具中导出兼容 PEZ。",
+  'hold-decoration': "将鼠标移至音符编辑区，按下方设置的头部／尾部快捷键放置 Hold 端点花饰，在导出窗口勾选“RR 可读端点花饰”即可生成适配文件。",
   'line-shortcut': "按住 Ctrl 加数字键快速切换判定线，连续输入多位数字时保留编辑器原生选线行为。",
   'line-shortcut-edit': "需先开启“Ctrl＋数字选线”；在预览界面按 Ctrl＋数字选线后自动切回该判定线的编辑视图。",
 };
@@ -178,8 +182,8 @@ function renderList(){
       check.onchange=()=>{settings.set(f.id,check.checked);updateRow(f.id);if(f.id==='line-shortcut')updateRow('line-shortcut-edit');renderNav();updateCount();syncAsideIdle();updateConflicts();};
       const text=el('div','rpp-row-text');const name=el('label','rpp-row-title',f.title);name.htmlFor=check.id;
       text.append(name,el('span','rpp-row-desc',f.description),el('span','rpp-row-usage',USAGE[f.id]??f.description));
-      const keys=el('div','rpp-row-keys');
-      for(const k of FEATURE_SHORTCUTS[f.id]??[])keys.append(keyField(k,INLINE_CAP[k]).wrap);if(f.id==='ctrl-curve'){const mode=el('select','rpp-input');mode.setAttribute('aria-label','快捷曲线生成形态');for(const[value,label]of[['double-ctrl','双Ctrl两点（默认）'],['latched','Ctrl首点后持续预览']]){const option=el('option','',label);option.value=value;mode.append(option);}mode.value=settings.value('quickCurveMode');mode.onchange=()=>settings.setValue('quickCurveMode',mode.value);keys.append(mode);}if(f.id==='lobby'){const address=el('input','rpp-input');address.type='url';address.value=settings.value('lobbyServer');address.setAttribute('aria-label','大厅服务地址');address.placeholder='https://lobby.concertor.uk';address.onchange=()=>{try{settings.setValue('lobbyServer',address.value.trim());}catch(error){notify(error.message);address.value=settings.value('lobbyServer');}};keys.append(address);const configure=el('button','rpp-btn','打开联机大厅');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('lobby:open');};keys.append(configure);}if(f.id==='button-shortcuts'){const configure=el('button','rpp-btn','配置按钮快捷键');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('button-shortcuts:open');};keys.append(configure);}if(f.id==='rpe-compat'){const configure=el('button','rpp-btn','配置右侧工具排布');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('classic-layout:open');};keys.append(configure);}if(f.id==='batch-shortcuts'){const configure=el('button','rpp-btn','配置快捷键');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('batch-shortcuts:open');};keys.append(configure);}
+      const keys=el('div','rpp-row-keys');if(f.id==='rpe-preview'){const inspect=el('button','rpp-btn','查看预览后端诊断');inspect.type='button';inspect.onclick=()=>api.emit('rpe-preview:diagnostics');keys.append(inspect);}if(f.id==='gpu-preview'){const inspect=el('button','rpp-btn','查看 GPU 命中诊断');inspect.type='button';inspect.onclick=()=>api.emit('gpu-preview:diagnostics');keys.append(inspect);}if(f.id==='multi-line-pan'){const mouse=el('select','rpp-input');mouse.setAttribute('aria-label','多线平移鼠标键');for(const[value,label]of[['left','左键'],['middle','中键'],['right','右键']]){const option=el('option','',label);option.value=value;mouse.append(option);}mouse.value=settings.value('multiLinePanButton');mouse.onchange=()=>settings.setValue('multiLinePanButton',mouse.value);keys.append(mouse);}if(f.id==='input-mapping'){const configure=el('button','rpp-btn','配置输入映射');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('input-mapping:open');};keys.append(configure);}
+      for(const k of FEATURE_SHORTCUTS[f.id]??[])keys.append(keyField(k,INLINE_CAP[k]).wrap);if(f.id==='ctrl-curve'){const mode=el('select','rpp-input');mode.setAttribute('aria-label','快捷曲线生成形态');for(const[value,label]of[['double-ctrl','双Ctrl两点（默认）'],['latched','Ctrl首点后持续预览']]){const option=el('option','',label);option.value=value;mode.append(option);}mode.value=settings.value('quickCurveMode');mode.onchange=()=>settings.setValue('quickCurveMode',mode.value);keys.append(mode);}if(f.id==='lobby'){const placement=el('select','rpp-input');placement.setAttribute('aria-label','大厅入口位置');for(const[value,label]of[['floating','大厅入口：浮球'],['top','大厅入口：顶部按钮']]){const option=el('option','',label);option.value=value;placement.append(option);}placement.value=settings.value('lobbyEntryMode');placement.onchange=()=>settings.setValue('lobbyEntryMode',placement.value);keys.append(placement);const address=el('input','rpp-input');address.type='url';address.value=settings.value('lobbyServer');address.setAttribute('aria-label','大厅服务地址');address.placeholder='https://lobby.concertor.uk';address.onchange=()=>{try{settings.setValue('lobbyServer',address.value.trim());}catch(error){notify(error.message);address.value=settings.value('lobbyServer');}};keys.append(address);const configure=el('button','rpp-btn','打开联机大厅');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('lobby:open');};keys.append(configure);}if(f.id==='button-shortcuts'){const configure=el('button','rpp-btn','配置按钮快捷键');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('button-shortcuts:open');};keys.append(configure);}if(f.id==='rpe-compat'){const configure=el('button','rpp-btn','配置右侧工具排布');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('classic-layout:open');};keys.append(configure);}if(f.id==='batch-shortcuts'){const configure=el('button','rpp-btn','配置快捷键');configure.type='button';configure.dataset.configureFeature=f.id;configure.disabled=!settings.get(f.id);configure.onclick=()=>{closePanel();api.emit('batch-shortcuts:open');};keys.append(configure);}
       const stateBox=el('div','rpp-row-state'),pill=el('span','rpp-state'),pillText=el('span');pill.append(pillText);stateBox.append(pill);
       row.append(check,text,keys,stateBox);
       row.addEventListener('pointerenter',()=>{if(panel.clientWidth>1280)setCurrent(f.id);});

@@ -32,11 +32,11 @@ export function activate(api) {
     const actions=document.createElement('div');actions.className='split-actions';const cancel=document.createElement('button'),apply=document.createElement('button');cancel.textContent='取消';apply.textContent='应用';apply.dataset.action='apply';actions.append(cancel,apply);dialog.append(actions);
     const refresh=()=>{
       const bound=mode.value==='bound',multi=chosen.notes.length>1;
-      if(bound&&multi){group.value='individual';destination.value='new';}
-      group.disabled=bound&&multi;destination.disabled=bound&&multi;
+      if(bound&&multi)group.value='individual';
+      group.disabled=bound&&multi;destination.disabled=false;
       targetField.hidden=destination.value!=='existing';fitField.hidden=!bound;leadField.hidden=!bound;reverseField.hidden=!bound;reverseHold.disabled=!chosen.notes.some(e=>chart.judgeLineList[e.lineIndex].notes[e.index].type===2);
       const multiple=group.value==='individual'&&multi;let kept=false;for(const input of targets.querySelectorAll('input')){if(!multiple&&input.checked){if(kept)input.checked=false;kept=true;}input.type=multiple?'checkbox':'radio';}
-      hint.textContent=bound?'绑线拆：让音符随判定线下落。速度拟合会烘焙出接近原变速的下落效果。':'正常下落拆：将音符拆到目标判定线，保留正常下落。';
+       hint.textContent=bound?'绑线拆：可新建或选择等量已有空线，按判定时间对应线号。速度拟合烘焙下落效果；冲突会列明并阻止。':'正常下落拆：保留目标线原有运动与速度。单独拆至已有线时，音符按实际判定时间与所选线号顺序对应，数量须一致。';
     };
     mode.onchange=group.onchange=destination.onchange=refresh;refresh();cancel.onclick=()=>dialog.close();
     apply.onclick=()=>{error.textContent='';try{

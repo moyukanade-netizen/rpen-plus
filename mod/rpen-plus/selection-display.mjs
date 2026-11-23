@@ -16,7 +16,6 @@ export function installSelectionGreen(api){
   if(entry.selected)args[head?6:7]=GREEN;
   return original.apply(this,args);
  };
- const offHead=api.patch(skin,'head',original=>wrap('head',original)),offHold=api.patch(skin,'hold',original=>wrap('hold',original));
  const offDraw=api.patch(timeline,'draw',original=>function(...args){
   if(this.noteView?.flow)return original.apply(this,args);
   const session=this.getSession(),selected=session.selectedNoteEntries();
@@ -34,10 +33,17 @@ export function installSelectionGreen(api){
    }
   }
   const buckets=new Map();for(const entry of entries){const key=`${entry.type}:${Math.floor(entry.x)}:${Math.floor(entry.y)}`;if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(entry);}
-  const previous=scope;scope={buckets};
   const own=Object.hasOwn(this,'skin'),oldSkin=this.skin;
-  this.skin=new Proxy(oldSkin??skin,{get(target,key,receiver){return key==='noteBatchCompatible'?false:Reflect.get(target,key,receiver);}});
+  const target=oldSkin??skin;
+  const head=wrap('head',target.head.bind(target)),hold=wrap('hold',target.hold.bind(target));
+  const previous=scope;scope={buckets};
+  this.skin=new Proxy(target,{get(base,key){
+   if(key==='head')return head;
+   if(key==='hold')return hold;
+   if(key==='noteBatchCompatible')return false;
+   const value=Reflect.get(base,key,base);return typeof value==='function'?value.bind(base):value;
+  }});
   try{return original.apply(this,args);}finally{if(own)this.skin=oldSkin;else delete this.skin;scope=previous;}
  });
- api.editor.invalidate();return()=>{offDraw();offHold();offHead();api.editor.invalidate();};
+ api.editor.invalidate();return()=>{offDraw();api.editor.invalidate();};
 }
