@@ -59,6 +59,8 @@ export const FEATURES=[
  ['gpu-preview','性能','GPU 判定线加速（实验）','在兼容的完整预览中合并连续同纹理判定线并在 GPU 染色；默认关闭，像素可能略有差异'],
  ['shader-warmup','性能','特效程序预热（实验）','完整预览暂停且空闲时，尝试准备即将用到的内置特效程序'],
  ['performance','性能',"素材库索引与缩略图加载","建立判定线贴图索引；素材库与贴图列表为超大静态 PNG 生成小图"],
+ ['line-workbench','编辑','判定线高级编辑','启用后从原「判定线」入口打开可编辑工作台；分页大谱保留原入口'],
+ ['storyboard-preview','性能','密集故事板预览加速','自动跳过无音符故事板的空绘制遍历，保持原生画幅和线号；兼容时优先于 GPU 判定线加速；RPE 式预览开启时暂不接管'],
  ['merge-shortcut','快捷键','多线合并快捷键',"在多线音符视图下按快捷键快速切换合并显示状态"],
  ['visibility','预览','显示控制',"在预览画面提供 Line Visible、Hide Unselected、Hide Note 三个显示切换按钮"],
  ['esc-preview','Esc与剪贴板',"Esc 编辑切回预览","在编辑界面按 Esc，以当前时间切回预览"],
@@ -70,7 +72,7 @@ export const FEATURES=[
  ['hold-decoration','预览','端点花饰',"在音符编辑区按快捷键放置 Hold 头／尾花饰，支持导出兼容 PEZ"],
  ['line-shortcut','快捷键','Ctrl＋数字选线',"按住 Ctrl 加数字键快速选线，兼容连续输入多位数字线号"],
  ['line-shortcut-edit','快捷键','选线后直接进入编辑',"在预览界面按 Ctrl＋数字选线后，自动切回该判定线的编辑视图"]
-].map(([id,group,title,description])=>({id,group,title,description,default:false}));
+].map(([id,group,title,description])=>({id,group,title,description,default:id==='storyboard-preview'}));
 export const DEFAULTS={version:1,features:Object.fromEntries(FEATURES.map(f=>[f.id,f.default])),values:{multiLinePanButton:'left',lineScrollOptions:'{}',minimapScale:.15,inputMapping:'{"q":"6","w":"7"}',splitLeadBeats:4,splitFitPrecision:0.01,splitFitDensity:256,splitFitSubdivisions:2,classicToolOrder:'[]',quickCurveMode:'double-ctrl',lobbyServer:'https://lobby.concertor.uk',lobbyEntryMode:'floating',buttonShortcutBindings:'{}',eventStickShortcut:'',eventCutShortcut:'',rotationSamplingGrid:'cartesian',batchShortcutBindings:'{}',parentsShortcut:'',intersectionShortcut:'',bpmShortcut:'CTRL&SHIFT&B',holdLength:'1/4',freecamResetShortcut:'CTRL&ALT&R',dechordShortcut:'CTRL&ALT&D',dechordStep:'1/10000',splitShortcut:'CTRL&ALT&S',clipboardShortcut:'ALT&X',mergeShortcut:'CTRL&ALT&M',immersiveShortcut:'CTRL&ALT&F',divisionCount:0,gridCount:0,selectionOutline:false,zoom:500,playbackRate:1,bpmMin:60,bpmMax:400,bpmRound:true,bpmMaxSeconds:90,intersectionDecimals:3,holdTailKey:'CTRL&R',holdHeadKey:'SHIFT&R',holdRrTailOffset:64}};
 export function loadSettings(raw){const result=structuredClone(DEFAULTS);if(raw&&typeof raw==='object'){if(raw.legacyTools&&typeof raw.legacyTools==='object'&&!Array.isArray(raw.legacyTools))result.legacyTools=structuredClone(raw.legacyTools);for(const f of FEATURES)if(typeof raw.features?.[f.id]==='boolean')result.features[f.id]=raw.features[f.id];for(const k of Object.keys(result.values)){const old=raw.values?.[k],v=k==='bpmMaxSeconds'&&typeof old==='number'&&old>120&&old<=180?120:old;if(typeof v===typeof result.values[k]){try{validateValue(k,v,result);result.values[k]=v;}catch{}}}}return result;}
 export function createSettings(api){const state=loadSettings(api.storage.read({})),listeners=new Set();return{state,get:id=>state.features[id]===true,value:key=>state.values[key],set(id,value){if(!FEATURES.some(f=>f.id===id)||typeof value!=='boolean')throw Error('未知功能设置');state.features[id]=value;api.storage.write(state);for(const fn of listeners)fn(id);},setValue(key,value){validateValue(key,value,state);api.storage.write({...state,values:{...state.values,[key]:value}});state.values[key]=value;for(const fn of listeners)fn(key);},onChange(fn){listeners.add(fn);return()=>listeners.delete(fn);}};}

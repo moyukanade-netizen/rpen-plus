@@ -1,7 +1,7 @@
 import { Preview } from '@rpen/ui/preview.mjs';
 import { RpeSkin } from '@rpen/ui/skin.mjs';
 import { originalEditorContext } from '@rpen/ui/editor-skin-canvas.mjs';
-import { previewGpuInteropReason } from './preview-controls.mjs';
+import { previewGpuInteropReason, registerPreviewDrawLayer } from './preview-controls.mjs';
 
 const native = Object.fromEntries(['draw','drawLine','drawScene','drawBackground','drawUi','prepareViewportOverflowFrame'].map(key => [key, Preview.prototype[key]]));
 const nativeTint = RpeSkin.prototype.tintedSource;
@@ -194,7 +194,7 @@ export function installGpuPreview(api,{createPainter=makePainter}={}){
     if(!scope.items.length){scope.ctx=ctx;scope.tinted=false;}
     scope.items.push(n);scope.tinted||=n.tinted;
   };});
-  const offDraw=api.patch(p,'draw',original=>ownDraw=function(...args){
+  const offDraw=api.patch(p,'draw',original=>registerPreviewDrawLayer(p,ownDraw=function(...args){
     if(this!==p || active || !p.visible)return original.apply(this,args);
     counts.previewFrames++;
     const interop = previewGpuInteropReason(p,'draw',p.draw,ownDraw) || previewGpuInteropReason(p,'draw',original,native.draw) ||
@@ -210,6 +210,6 @@ export function installGpuPreview(api,{createPainter=makePainter}={}){
       if(counts.batches>before)counts.frames++;
       else noteReason(scope.reason ?? (counts.failed>priorFailed ? 'gpu-failure' : 'no-eligible-batch'));
     }
-  });
+  },original));
   return Object.assign(()=>{offDraw();offLine();offPass();painter?.dispose();painter=null;disabled=true;diagnostics.delete(p);},{stats});
 }

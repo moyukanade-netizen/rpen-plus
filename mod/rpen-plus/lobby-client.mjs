@@ -434,6 +434,11 @@ export function installLobby(api, settings) {
         if (!watching(client, watch) || !nativeUnchanged(panel, client, snapshot)) throw Error('原生协作状态已改变，请重试');
       };
       validateSource();
+      // Not every host exposes the local repository or its sync capability to mods.
+      if (!(await globalThis.confirm?.(
+        `版本历史同步授权 · 创建谱面协作\n\n接收服务器：${endpoint.collab}\n\n如果当前谱面有本地版本历史，且服务器启用了房间同步、新房间还没有版本文档，宿主可能在你成为房主后自动复制并向该服务器发布整个本地版本库，无需再次确认。发送范围包括历史谱面快照、仅保留在历史中的旧素材、其他分支、暂存快照（stash）和提交记录中的提交者邮箱。\n\n同意本次可能的自动历史同步并继续？取消不会创建新房间，也不会退出当前协作。`))) return;
+      if (!valid()) return;
+      validateSource();
       const ticket = await request('/collaboration/ticket', { body: {} });
       if (!valid()) return;
       validateSource();

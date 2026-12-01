@@ -1,5 +1,5 @@
 {
- "protocol":"rpen-mod","api":1,"id":"rpen-plus","name":"RPEN++","version":"1.10.7","author":"Moyukanade",
- "description":"RPENext 0.14 编辑增强、快捷曲线、音频补白裁切与可选联机大厅。大厅默认关闭；启用后连接可配置的 lobby.concertor.uk，注册提交邮箱/密码，主动协作时同步谱面；支持素材同步时，协作服务器可能收到工程素材（包括未引用的素材），大厅连接前会单独确认；市场更新访问 cn.skam.cc 并校验哈希。官网 rpenplus.concertor.uk",
+ "protocol":"rpen-mod","api":1,"id":"rpen-plus","name":"RPEN++","version":"1.10.8","author":"Moyukanade",
+ "description":"RPENext 0.14 编辑增强、快捷曲线、音频补白裁切与可选联机大厅。大厅默认关闭；启用后连接可配置的 lobby.concertor.uk，注册提交邮箱/密码，主动协作时同步谱面；支持素材同步时，协作服务器可能收到工程素材（包括未引用的素材），大厅连接前会单独确认；创建协作还会单独确认宿主可能向协作服务器自动发布本地版本历史；市场更新访问 cn.skam.cc 并校验哈希。官网 rpenplus.concertor.uk",
  "entry":"main.mjs"
 }

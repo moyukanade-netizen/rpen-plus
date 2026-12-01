@@ -15,13 +15,13 @@ function listen(life, target, type, fn, options) {
 function patch(api, life, target, key, wrapper) {
   if (typeof target?.[key] === 'function') life.add(api.patch(target, key, wrapper));
 }
-// Only the two preview controls below can register trusted rendering layers.
+// Only cooperating RPEN++ renderers register trusted rendering layers.
 // The host recreates wrappers when any entry in its patch stack is removed.
 const gpuInterop = new WeakMap();
 function previewLayer(api, life, view, key, kind, blocks, wrapper) {
   patch(api, life, view, key, original => {
     const wrapped = wrapper(original);
-    gpuInterop.set(wrapped, { view, key, kind, blocks, original });
+    gpuInterop.set(wrapped, { view, key, kind, blocks, original, wrapper });
     return wrapped;
   });
 }
@@ -34,6 +34,20 @@ export function previewGpuInteropReason(view, key, current, expected) {
     current = entry.original;
   }
   return moving ? 'freecam-moving' : null;
+}
+export function registerPreviewDrawLayer(view, wrapped, original, wrapper) {
+  gpuInterop.set(wrapped, { view, key:'draw', original, wrapper });
+  return wrapped;
+}
+export function rebasePreviewLayer(view, key, current, native, replacement) {
+  const layers=[];
+  while(current!==native){
+    const layer=gpuInterop.get(current);
+    if(layers.length>=16||layer?.view!==view||layer.key!==key||!layer.wrapper||layer.kind==='freecam'&&layer.blocks())return null;
+    layers.push(layer.wrapper);current=layer.original;
+  }
+  for(let i=layers.length-1;i>=0;i--)replacement=layers[i](replacement);
+  return replacement;
 }
 function temporary(target, values, run) {
   const previous = Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(target, key)]);
@@ -228,7 +242,7 @@ export function installFreecam(api, settings) {
   for(const name of ['pick','pickLines','pickNoiseArea','pickNoteTarget'])patch(api,life,view,name,original=>function(x,y,...args){if(session!==editor.session||!eligible(editor.chart))syncState();if(!eligible(editor.chart)||!moved())return original.call(this,x,y,...args);const r=baseRect(),s=view.viewScale??1,p=rotation&&name!=='pickNoiseArea'?rotateScreenPoint({x,y},{x:r.left+r.width/2-center.x*s,y:r.top+r.height/2+center.y*s},-rotation):{x,y},bounds=name==='pickNoiseArea'?freecamRenderBounds(r.width,r.height):renderBounds(r.width,r.height,s);return temporary(this,{viewport:{...this.viewport,...bounds}},()=>original.call(this,p.x,p.y,...args));});
   patch(api,life,view,'drawDefaultFrame',original=>function(...args){if(eligible(editor.chart)&&moved())return;return original.apply(this,args);});
   previewLayer(api,life,view,'drawUi','freecam',gpuBlocked,original=>function(context,chart,tempo,seconds,selectedLine,frame){if(!eligible(chart)||!moved())return original.call(this,context,chart,tempo,seconds,selectedLine,frame);return rotateDraw(context,frame.width,frame.height,frame.scale,()=>{context.save();try{context.translate(-center.x*frame.scale,center.y*frame.scale);return original.call(this,context,chart,tempo,seconds,selectedLine,frame);}finally{context.restore();}});});
-  patch(api,life,view,'drawGuides',original=>function(context,...args){if(!eligible(editor.chart)||!moved())return original.call(this,context,...args);const r=baseRect();return rotateDraw(context,r.width,r.height,view.viewScale,()=>original.call(this,context,...args));});
+  previewLayer(api,life,view,'drawGuides','freecam',gpuBlocked,original=>function(context,...args){if(!eligible(editor.chart)||!moved())return original.call(this,context,...args);const r=baseRect();return rotateDraw(context,r.width,r.height,view.viewScale,()=>original.call(this,context,...args));});
   patch(api,life,view,'drawRenderHits',original=>function(context,chart,tempo,seconds,selectedLine,frame){if(!eligible(chart)||!moved())return original.call(this,context,chart,tempo,seconds,selectedLine,frame);return rotateDraw(context,frame.width,frame.height,frame.scale,()=>original.call(this,context,chart,tempo,seconds,selectedLine,{...frame,center:{...center},renderViewport:renderBounds(frame.width,frame.height,frame.scale)}));});
   function stop(event) { event.preventDefault(); event.stopImmediatePropagation(); }
   function finish(event) {
