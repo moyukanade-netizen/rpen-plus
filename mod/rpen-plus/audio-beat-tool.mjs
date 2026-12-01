@@ -1,4 +1,4 @@
-import { assetBytes, resourceReferences } from '@rpen/platform/files.mjs';
+import { assetPath, resourceReferences } from '@rpen/platform/files.mjs';
 import { encodeAudioBeats, planAudioBeats } from './audio-beat-core.mjs';
 export function referenceAudioBpm(editor) {
   const points = editor.tempo?.points;
@@ -29,12 +29,12 @@ export function installAudioBeatTool(api, settings) {
     event.stopPropagation();
     if (active) { active.dialog.focus(); return; }
     if (e.home || !e.hasDocument || !e.audio?.buffer) { api.notify('请先打开谱面并加载音频','warning'); return; }
-    let sourceName, originalBytes;
-    try { writer(); sourceName = songName(); originalBytes = assetBytes(e.assets ?? new Map(), sourceName, e.chartName); if (!sourceName || !originalBytes) throw Error('找不到原音频资源，无法提供恢复'); }
+    let sourceName, sourceKey, originalBytes;
+    try { writer(); sourceName = songName(); sourceKey = assetPath(e.assets ?? new Map(), sourceName, e.chartName); originalBytes = e.assets?.get(sourceKey); if (!sourceKey || !(originalBytes instanceof Uint8Array)) throw Error('找不到原音频资源，无法提供恢复'); }
     catch (error) { api.notify(error.message, 'error'); return; }
     const session = e.session;
     if (baseline?.session !== session) baseline = null;
-    if (!baseline) baseline = { session, name: sourceName, bytes: originalBytes };const allocated=()=>[...(e.assets??new Map())].filter(([path])=>/\.beats-[^/]+\.wav$/.test(path)).reduce((sum,[,value])=>sum+(value?.byteLength??value?.size??0),0);
+    if (!baseline) baseline = { session, key: sourceKey, bytes: new Uint8Array(originalBytes) };const allocated=()=>[...(e.assets??new Map())].filter(([path])=>/\.beats-[^/]+\.wav$/.test(path)).reduce((sum,[,value])=>sum+(value?.byteLength??value?.size??0),0);
     const dialog = node('dialog', null, document.body); dialog.className = 'rpp-audio-beats'; dialog.dataset.modInteractive = 'true'; dialog.setAttribute('aria-label','音频补白/裁切');
     node('h2','音频补白/裁切',dialog);
     node('p','正数在音乐首尾添加静音，负数裁掉音乐。只改音频，不同步谱面；音符、事件和 META.offset 保持原值。',dialog);
@@ -52,7 +52,7 @@ export function installAudioBeatTool(api, settings) {
       if (disposed || controller.signal.aborted || e.session !== session || e.chart !== chart || e.home || !e.hasDocument || e.audio.buffer !== source || songName() !== name) { const error = Error('音频或谱面已变化，请重新打开工具'); error.name = 'AbortError'; throw error; }
     };
     const uniqueName = () => {
-      const base = name.replace(/\.[^/.]+$/, '');
+      const base = assetPath(e.assets, name, e.chartName).replace(/\.[^/.]+$/, '');
       let candidate;
       do { candidate = `${base}.beats-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}.wav`; } while (e.assets?.has(candidate));
       return candidate;
@@ -62,7 +62,7 @@ export function installAudioBeatTool(api, settings) {
       if (busy) return;
       try { current(); const plan = planAudioBeats(options());if(allocated()+plan.bytes>256*1024*1024)throw Error('本工程工具输出累计超过256 MiB，请先在资源库清理不再引用的旧输出'); outputName = uniqueName(); summary.textContent = `源音频：${name}\n${source.numberOfChannels} 声道 · ${source.sampleRate} Hz\n时长：${(source.length/source.sampleRate).toFixed(6)} → ${plan.duration.toFixed(6)} 秒\n帧数：${source.length} → ${plan.outputFrames}（开头 ${plan.headFrames >= 0 ? '+' : ''}${plan.headFrames}，结尾 ${plan.tailFrames >= 0 ? '+' : ''}${plan.tailFrames}）\n保留原音频范围：[${(plan.sourceStart/source.sampleRate).toFixed(6)}, ${(plan.sourceEnd/source.sampleRate).toFixed(6)}) 秒\n输出：${outputName}\nPCM16 WAV：${plan.bytes.toLocaleString()} 字节`; alert.textContent = ''; apply.disabled = plan.headFrames === 0 && plan.tailFrames === 0; }
       catch (error) { alert.textContent = error.message; apply.disabled = true; }
-      restore.disabled = name === baseline.name;
+      restore.disabled = assetPath(e.assets, name, e.chartName) === baseline.key;
     };
     const setBusy = value => { busy = value; for (const input of [head,tail,bpm,mode,start,end,apply,restore]) input.disabled = value; close.textContent = value ? '取消处理并关闭' : '关闭'; };
     const refresh = () => { source = e.audio.buffer; chart = e.chart; name = songName(); head.value = tail.value = start.value = '0';end.value=''; };
@@ -82,7 +82,7 @@ export function installAudioBeatTool(api, settings) {
     };
     restore.onclick = async () => {
       if (busy) return;
-      try { current(); setBusy(true);writing=true;close.disabled=true;close.textContent='正在恢复音频…'; await writer()(baseline.name, baseline.bytes, 'song'); if (disposed || controller.signal.aborted || e.session !== session) return; refresh(); api.notify('已恢复本会话原音频；请自行保存工程','success'); }
+      try { current(); const target=e.assets?.get(baseline.key); if (!(target instanceof Uint8Array) || target.length!==baseline.bytes.length || !target.every((byte,i)=>byte===baseline.bytes[i])) throw Error('原音频素材已被移除或替换，已停止恢复，不会覆盖当前工程素材。'); setBusy(true);writing=true;close.disabled=true;close.textContent='正在恢复音频…'; await writer()(baseline.key, new Uint8Array(baseline.bytes), 'song'); if (disposed || controller.signal.aborted || e.session !== session) return; refresh(); api.notify('已恢复本会话原音频；请自行保存工程','success'); }
       catch (error) { if (!controller.signal.aborted) alert.textContent = error.message; }
       finally { writing=false;close.disabled=false;setBusy(false); if (!controller.signal.aborted) { const message = alert.textContent; preview(); if (message) alert.textContent = message; } }
     };
