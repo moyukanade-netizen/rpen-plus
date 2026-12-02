@@ -66,7 +66,7 @@ export function installLobby(api, settings) {
   const button = (text, run) => { const n = node('button', text); n.type = 'button'; n.onclick = () => { const collaborationAction = collaborationWindow.contains?.(n); if (!locked()) return Promise.resolve().then(run).catch(error => report(error, collaborationAction)); }; return n; };
   const style = node('style', LOBBY_CSS); doc.head.append(style);
   const toggle = button('大厅', () => { panel.hidden = !panel.hidden; if (panel.hidden) unlockFocus(panel); if (!panel.hidden && roomId) unread.set(roomId, 0); title(); renderRooms(); }); toggle.className = 'rpen-plus-lobby-toggle'; toggle.setAttribute('aria-label', '打开或隐藏大厅'); toggle.setAttribute('data-mod-interactive', 'true');
-  const panel = node('section', '', 'rpen-plus-lobby'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '大厅'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('data-mod-interactive', 'true');
+  const panel = node('section', '', 'rpen-plus-lobby'); panel.setAttribute('data-agent-private', ''); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '大厅'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('data-mod-interactive', 'true');
   const header = node('header'), heading = node('h2', '大厅'); header.append(heading, button('关闭', () => { panel.hidden = true; unlockFocus(panel); title(); }));
   const status = node('p', '未登录', 'lobby-status'); status.setAttribute('role', 'status');
   let collaborationOpen=false;

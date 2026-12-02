@@ -84,7 +84,36 @@ function extractOnsets(channel, sampleRate, notify) {
   const weights = events.map(e => e.weight).sort((a, b) => a - b);
   const reference = weights[Math.floor((weights.length - 1) * 0.9)];
   for (const event of events) event.weight = Math.min(1.5, event.weight / reference) ** 2;
-  return { onset, rate: rate / hop, events, seconds: length / rate };
+  // Flux peaks refer to window starts, not audio attack times. For the offset
+  // only, locate the steepest local rise in 2 ms blocks within each FFT window.
+  const block = Math.max(1, Math.round(rate * 0.002));
+  function attack(start) {
+    let prev = 0, best = -Infinity, at = start, peak = 0;
+    for (let j = start; j + block <= Math.min(length, start + size); j += block) {
+      let energy = 0;
+      for (let k = j; k < j + block; k++) energy += samples[k] ** 2;
+      energy = Math.sqrt(energy / block);
+      // The first block has no baseline unless the window starts at audio zero.
+      if ((j > start || !start) && energy - prev > best) { best = energy - prev; at = j; }
+      peak = Math.max(peak, energy); prev = energy;
+    }
+    return { time: at / rate, rise: best, peak };
+  }
+  // Interleaved seconds/weight pairs; at most one peak per two frames in
+  // the existing 120 s analysis window. No audio or dense FFT data retained.
+  const pairs = [];
+  const initial = attack(0);
+  let maxRise = 0;
+  for (const e of events) {
+    const local = attack(Math.round(e.time * rate));
+    pairs.push(local.time, e.weight);
+    maxRise = Math.max(maxRise, local.rise);
+  }
+  // The spectral peak finder excludes frame zero. Restore a comparable attack,
+  // but do not promote very quiet pre-roll noise to the first beat.
+  if (initial.peak > 0 && initial.rise > Math.max(initial.peak * 0.25, maxRise * 0.15) &&
+      initial.time + size / rate < events[0].time) pairs.unshift(initial.time, 1);
+  return { onset, rate: rate / hop, events, seconds: length / rate, phaseData: Float32Array.from(pairs) };
 }
 function correlation(onset, lag) {
   let sum = 0, left = 0, right = 0;
@@ -121,6 +150,46 @@ function pulseScore(events, bpm) {
   const expected = Math.max(1, Math.round((last - first) / period) + 1);
   const coverage = Math.min(1, matched / expected);
   return total > 0 ? matched / total * coverage : 0;
+}
+/** Estimate chart beat 0 in audio milliseconds, not a downbeat/meter label.
+ * Whole beats are indistinguishable by phase: choose the grid point nearest
+ * the earliest substantial matching onset, rather than folding away lead-in.
+ * Confidence measures phase support, not certainty about the musical downbeat.
+ */
+export function estimateBeatOffset(phaseData, bpm) {
+  if (!(phaseData instanceof Float32Array) || phaseData.length < 8 || phaseData.length % 2 ||
+      !Number.isFinite(bpm) || bpm < 10 || bpm > 600) return null;
+  const period = 60 / bpm, tol = Math.min(0.035, period * 0.10);
+  const n = Math.ceil(period / (tol / 4)), bins = new Float64Array(n);
+  const radius = Math.ceil(tol / period * n);
+  let total = 0, strongest = 0, first = Infinity, last = 0;
+  for (let i = 0; i < phaseData.length; i += 2) {
+    const t = phaseData[i], w = phaseData[i + 1];
+    if (!Number.isFinite(t) || t < 0 || !Number.isFinite(w) || w < 0) return null;
+    strongest = Math.max(strongest, w); total += w;
+    const pos = t % period / period * n, center = Math.round(pos);
+    for (let j = center - radius; j <= center + radius; j++)
+      bins[(j + n) % n] += w * Math.max(0, 1 - Math.abs(j - pos) * period / n / tol);
+  }
+  if (!total) return null;
+  let best = 0;
+  for (let j = 1; j < n; j++) if (bins[j] > bins[best]) best = j;
+  const phase = best * period / n, beats = new Set();
+  let earliest = Infinity, sum = 0, matched = 0;
+  for (let i = 0; i < phaseData.length; i += 2) {
+    const t = phaseData[i], w = phaseData[i + 1], beat = Math.round((t - phase) / period);
+    const residual = t - (phase + beat * period);
+    if (w >= strongest * 0.05) { first = Math.min(first, t); last = Math.max(last, t); }
+    if (Math.abs(residual) >= tol) continue;
+    const fit = w * (1 - (residual / tol) ** 2);
+    sum += fit * residual; matched += fit;
+    if (w >= strongest * 0.05) { beats.add(beat); earliest = Math.min(earliest, beat); }
+  }
+  const coverage = Math.min(1, beats.size / (1 + Math.round((last - first) / period)));
+  const support = matched / total;
+  if (beats.size < 4 || coverage < 0.30 || support < 0.32) return null;
+  return { offsetMs: Math.max(0, (phase + earliest * period + sum / matched) * 1000),
+    confidence: support * coverage };
 }
 export function analyzeBpm(channel, sampleRate, min = 60, max = 200, options = {}) {
   if (!channel || !Number.isSafeInteger(channel.length) || channel.length < FFT_SIZE ||
@@ -198,7 +267,7 @@ export function analyzeBpm(channel, sampleRate, min = 60, max = 200, options = {
   const runner = refined.find(entry => Math.abs(entry.bpm - top.bpm) > top.bpm * 0.04);
   notify('scoring', 1);
   return { bpm: top.bpm, candidates, confidence: runner ? Math.max(0, Math.min(1, (top.score - runner.score) / top.score)) : 1,
-    analyzedSeconds: seconds };
+    analyzedSeconds: seconds, phaseData: data.phaseData };
 }
 export function estimateBpm(channel, sampleRate, min = 60, max = 200, options) {
   return analyzeBpm(channel, sampleRate, min, max, options)?.bpm ?? null;
