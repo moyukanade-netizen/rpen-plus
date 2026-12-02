@@ -173,6 +173,7 @@ export function installLobby(api, settings) {
     const card = node('section', '', 'lobby-auth-card'), brand = node('div', 'RPEN', 'lobby-brand');
     card.append(brand, node('h3', copy[0]), node('p', copy[1], 'lobby-auth-description'));
     const form = node('form', '', 'lobby-auth-form'), inputs = {};
+    form.setAttribute('data-agent-private', '');
     const changeMode = mode => { if (authBusy) return; if (inputs.email) authEmail = inputs.email.value.trim(); if (inputs.nickname) nickname = inputs.nickname.value.trim().slice(0, 32); authMode = mode; status.textContent = ''; render(); };
     if (['guest', 'register'].includes(authMode)) { inputs.nickname = field(form, '昵称', 'text', nickname); inputs.nickname.autocomplete = 'nickname'; inputs.nickname.maxLength = 32; inputs.nickname.required = true; }
     if (authMode !== 'guest') { inputs.email = field(form, '邮箱', 'email', authEmail); inputs.email.required = true; inputs.email.oninput = () => { authEmail = inputs.email.value; }; }
