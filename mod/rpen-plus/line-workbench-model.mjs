@@ -115,7 +115,7 @@ export function createLineWorkbenchDraft(chart, { assets = new Map(), chartName 
         parent: parentOf(line), z: line.zOrder ?? 0, texture: line.Texture ?? 'line.png',
         cover: Number(line.isCover ?? 1) === 1 ? 1 : 0, bpm: bpmOf(line),
         ax: anchorOf(line, 0), ay: anchorOf(line, 1),
-        rotate: line.rotateWithFather ?? ((chart.META?.RPEVersion ?? 0) >= 163) ? 1 : 0,
+        rotate: (line.rotateWithFather ?? ((chart.META?.RPEVersion ?? 0) >= 163)) ? 1 : 0,
         attach: line.attachUI ?? '' }));
     },
     get groups() { return groupNames(chart); },

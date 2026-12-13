@@ -1,5 +1,23 @@
 import { captureSelection } from '@rpen/application/batch-edit.mjs';
-import { splitNotes } from './split.mjs';
+import { splitNotes, orderEntries } from './split.mjs';
+// The host snapshots afterSelection inside commit, before the dialog closes.
+export function commitSplit(session, nextChart) {
+  const { chart, selection, multiLineSelection } = session;
+  const before = session.selectionState?.();
+  try {
+    session.selection = new Set();
+    if (multiLineSelection) session.multiLineSelection = new Map();
+    if (session.commit('一键拆线', nextChart, before) === false) throw Error('未能应用拆线，谱面未修改。');
+  } catch (error) {
+    // A notification may throw after the chart has already changed.
+    if (session.chart === chart) {
+      session.selection = selection;
+      if (multiLineSelection) session.multiLineSelection = multiLineSelection;
+    }
+    throw error;
+  }
+}
+
 export function activate(api) {
   const editor=api.editor;
   let dialog=null,snapshot=null;
@@ -22,7 +40,9 @@ export function activate(api) {
     const select=options=>{const c=document.createElement('select');for(const[v,text]of options)c.add(new Option(text,v));return c;};
     const mode=select([['normal','正常下落拆'],['bound','绑线拆']]);mode.dataset.field='mode';field('拆线方式',mode);
     const group=select([['together','一起拆线'],['individual','所有音符单独拆线']]);group.dataset.field='group';const groupField=field('分组',group);groupField.hidden=chosen.notes.length===1;
-    const destination=select([['new','拆至新建线'],['existing','拆至已有线']]);destination.dataset.field='destination';field('目标',destination);
+    const destination=select([['new','拆至新建线'],['existing','拆至已有线'],['mixed','混合：逐项指定目标']]);destination.dataset.field='destination';field('目标',destination);
+    const sourceCount=new Set(chosen.notes.map(n=>n.lineIndex)).size, noteCount=chosen.notes.length;
+    const newCount=document.createElement('input');newCount.type='number';newCount.min=String(sourceCount);newCount.max=String(noteCount);newCount.step='1';newCount.dataset.field='newLineCount';const newCountField=field('总新线数',newCount);
     const targets=document.createElement('div');targets.dataset.field='targets';targets.className='split-targets';for(const[lineIndex,line]of chart.judgeLineList.entries()){const row=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');input.type='radio';input.name='split-target-line';input.value=String(lineIndex);text.textContent=`线号 ${lineIndex} · ${line.Name||'未命名判定线'}`;row.append(input,text);targets.append(row);}const targetField=field('选择目标线',targets);
     const speedFit=document.createElement('input');speedFit.type='checkbox';speedFit.checked=true;speedFit.dataset.field='speedFit';speedFit.style.cssText='flex:0 0 auto;width:18px;height:18px;padding:0';const fitField=field('速度拟合',speedFit);
     const lead=document.createElement('input');lead.type='number';lead.min='0';lead.max='1024';lead.step='.25';lead.value=String(api.settings.get('lead-beats')??4);lead.dataset.field='lead';const leadField=field('提前下落拍数',lead);
@@ -30,19 +50,49 @@ export function activate(api) {
     const hint=document.createElement('p');hint.className='split-hint';dialog.append(hint);
     const error=document.createElement('p');error.className='split-error';dialog.append(error);
     const actions=document.createElement('div');actions.className='split-actions';const cancel=document.createElement('button'),apply=document.createElement('button');cancel.textContent='取消';apply.textContent='应用';apply.dataset.action='apply';actions.append(cancel,apply);dialog.append(actions);
+    const mixedTargets=document.createElement('div');mixedTargets.className='split-targets';mixedTargets.dataset.field='mixedTargets';const mixedField=field('逐项目标',mixedTargets);
+    const assignments=[];
+    let lastGroup;
     const refresh=()=>{
-      const bound=mode.value==='bound',multi=chosen.notes.length>1;
-      if(bound&&multi)group.value='individual';
-      group.disabled=bound&&multi;destination.disabled=false;
-      targetField.hidden=destination.value!=='existing';fitField.hidden=!bound;leadField.hidden=!bound;reverseField.hidden=!bound;reverseHold.disabled=!chosen.notes.some(e=>chart.judgeLineList[e.lineIndex].notes[e.index].type===2);
-      const multiple=group.value==='individual'&&multi;let kept=false;for(const input of targets.querySelectorAll('input')){if(!multiple&&input.checked){if(kept)input.checked=false;kept=true;}input.type=multiple?'checkbox':'radio';}
-       hint.textContent=bound?'绑线拆：可新建或选择等量已有空线，按判定时间对应线号。速度拟合烘焙下落效果；冲突会列明并阻止。':'正常下落拆：保留目标线原有运动与速度。单独拆至已有线时，音符按实际判定时间与所选线号顺序对应，数量须一致。';
+      const bound=mode.value==='bound',mixed=destination.value==='mixed';
+      groupField.hidden=noteCount===1||mixed;
+      if(bound&&noteCount>1)group.value='individual';
+      group.disabled=bound&&noteCount>1;
+      if(lastGroup!==group.value){newCount.value=String(group.value==='individual'?noteCount:sourceCount);lastGroup=group.value;}
+      newCountField.hidden=bound||destination.value!=='new'||noteCount===sourceCount;
+      targetField.hidden=destination.value!=='existing';mixedField.hidden=!mixed;fitField.hidden=!bound;leadField.hidden=!bound;reverseField.hidden=!bound;reverseHold.disabled=!chosen.notes.some(e=>chart.judgeLineList[e.lineIndex].notes[e.index].type===2);
+      const multiple=group.value==='individual'&&noteCount>1;let kept=false;for(const input of targets.querySelectorAll('input')){if(!multiple&&input.checked){if(kept)input.checked=false;kept=true;}input.type=multiple?'checkbox':'radio';}
+      if(mixed&&!assignments.length){
+        const positions=new Map(chosen.notes.map((entry,i)=>[entry,i]));
+        for(const entry of orderEntries(chart,chosen.notes)){
+          const line=chart.judgeLineList[entry.lineIndex], note=line.notes[entry.index];
+          const row=document.createElement('label'),text=document.createElement('span');
+          text.textContent=`线号 ${entry.lineIndex} · 音符 ${entry.index+1} · ${note.startTime.join('/')}`;
+          const target=select([['new','单独新建一条线'],['shared','共用本来源的一组新线'],...chart.judgeLineList.map((l,i)=>[String(i),`已有 ${i} · ${l.Name||'未命名判定线'}`])]);
+          const shared=document.createElement('input');shared.type='number';shared.min='1';shared.max=String(noteCount);shared.step='1';shared.value='1';shared.title='新线组号（相同来源、相同组号共用）';shared.setAttribute('aria-label',shared.title);shared.style.maxWidth='5em';shared.hidden=true;
+          target.onchange=()=>{shared.hidden=target.value!=='shared';};
+          row.append(text,target,shared);mixedTargets.append(row);assignments[positions.get(entry)]={entry,target,shared};
+        }
+      }
+      for(const {target,shared} of assignments){if(bound&&target.value==='shared')target.value='new';target.options[1].disabled=bound;shared.hidden=target.value!=='shared';}
+      hint.textContent=bound?'绑线拆：每个音符独占一条目标线，已有线必须是无后代的默认空线。速度拟合烘焙下落效果；冲突会列明并阻止。':mixed?'按判定时间列出音符；相同来源的音符填相同新线组号即可共用，已有线也可重复选。':destination.value==='new'?'每个来源至少一条新线，并保留对应父线。分组决定默认条数，可修改总数。':'保留已有线的原有运动与速度。单独拆线按实际判定时间和所选线号顺序循环分配。';
     };
     mode.onchange=group.onchange=destination.onchange=refresh;refresh();cancel.onclick=()=>dialog.close();
     apply.onclick=()=>{error.textContent='';try{
       if(editor.session.chart!==chart)throw Error('谱面或选区已发生修改，请关闭窗口后重新选择音符。');
-      const result=splitNotes(chart,chosen.notes,{mode:mode.value,group:chosen.notes.length===1?'individual':group.value,destination:destination.value,targets:[...targets.querySelectorAll('input:checked')].map(o=>Number(o.value)),leadBeats:Number(lead.value),speedFit:mode.value==='bound'&&speedFit.checked,fitPrecision:Number(api.settings.get('fit-precision')??.01),fitDensity:Number(api.settings.get('fit-density')??256),fitSubdivisions:Number(api.settings.get('fit-subdivisions')??2),reverseHold:mode.value==='bound'&&!reverseHold.disabled&&reverseHold.checked,durationSeconds:Number(editor.audio?.duration)});
-      editor.session.commit('一键拆线',result.chart);editor.session.selection.clear();editor.session.multiLineSelection?.clear();editor.session.notify();editor.invalidate();dialog.close();api.notify(`已拆出 ${chosen.notes.length} 个音符，新建 ${result.created.length} 条线`);
+       const mixed=destination.value==='mixed', normal=mode.value==='normal', sharedGroups=new Map();
+       const selectedTargets=mixed?assignments.map(({entry,target,shared})=>{
+         if(target.value==='new')return null;
+         if(target.value!=='shared')return Number(target.value);
+         const id=shared.valueAsNumber;
+         if(!Number.isInteger(id)||id<1||id>noteCount)throw Error(`新线组号必须为 1 至 ${noteCount}`);
+         const key=`${entry.lineIndex}:${id}`;
+         if(!sharedGroups.has(key))sharedGroups.set(key,`new:${sharedGroups.size}`);
+         return sharedGroups.get(key);
+       }):[...targets.querySelectorAll('input:checked')].map(o=>Number(o.value));
+      const result=splitNotes(chart,chosen.notes,{mode:mode.value,group:mixed||noteCount===1?'individual':group.value,destination:destination.value,targets:selectedTargets,newLineCount:normal&&destination.value==='new'?newCount.valueAsNumber:undefined,leadBeats:Number(lead.value),speedFit:mode.value==='bound'&&speedFit.checked,fitPrecision:Number(api.settings.get('fit-precision')??.01),fitDensity:Number(api.settings.get('fit-density')??256),fitSubdivisions:Number(api.settings.get('fit-subdivisions')??2),reverseHold:mode.value==='bound'&&!reverseHold.disabled&&reverseHold.checked,durationSeconds:Number(editor.audio?.duration)});
+      commitSplit(editor.session,result.chart);
+      editor.invalidate();dialog.close();api.notify(`已拆出 ${chosen.notes.length} 个音符，新建 ${result.created.length} 条线`);
     }catch(e){error.textContent=e.message||String(e);}};
     dialog.addEventListener('close',()=>{dialog?.remove();dialog=null;},{once:true});api.mount(dialog,document.body);dialog.showModal();
   };

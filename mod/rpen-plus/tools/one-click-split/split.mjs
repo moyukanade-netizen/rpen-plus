@@ -60,7 +60,7 @@ function hiddenChild(source, parent, tempo, duration) {
 }
 function check(chart, entries, o) {
   if (!chart || !Array.isArray(chart.judgeLineList) || !Array.isArray(entries) || !entries.length) throw Error("请至少选择一个音符");
-  if (!['together', 'individual'].includes(o.group) || !['new', 'existing'].includes(o.destination) || !['normal', 'bound'].includes(o.mode)) throw Error("拆线选项无效");
+  if (!['together', 'individual'].includes(o.group) || !['new', 'existing', 'mixed'].includes(o.destination) || !['normal', 'bound'].includes(o.mode)) throw Error("拆线选项无效");
   if (!Number.isFinite(o.leadBeats) || o.leadBeats < 0 || o.leadBeats > 1024) throw Error("提前下落拍数必须为 0 至 1024");
   validateFit(o);
   if (typeof o.reverseHold !== 'boolean' || (o.reverseHold && o.mode !== 'bound')) throw Error('Hold 倒置仅支持绑线拆');
@@ -71,11 +71,74 @@ function check(chart, entries, o) {
     if (keys.has(key)) throw Error("所选音符包含重复项"); keys.add(key);
   }
   if (!Array.isArray(o.targets)) throw Error("目标判定线列表无效");
-  if (o.destination === 'existing') {
-    if (o.targets.length !== (o.group === 'together' ? 1 : entries.length)) throw Error("所选目标线数量与拆分音符数不匹配");
-    if (o.targets.some(index => !Number.isInteger(index) || !chart.judgeLineList[index])) throw Error("所选目标判定线无效");
-  }
   if (o.mode === 'bound' && entries.length > 1 && o.group !== 'individual') throw Error('多选音符使用绑线拆时，请选择所有音符单独拆线');
+}
+
+export function orderEntries(chart, entries, tempo = new TempoMap(chart.BPMList)) {
+  const seconds = ({ lineIndex, index }) => {
+    const line = chart.judgeLineList[lineIndex];
+    return tempo.seconds(line.notes[index].startTime, line.bpmfactor ?? 1);
+  };
+  return [...entries].sort((a, b) => seconds(a) - seconds(b));
+}
+
+// Plan all assignments before touching line data. A new-line token identifies one child.
+function planTargets(chart, entries, ordered, o) {
+  const existing = target => Number.isInteger(target) && !!chart.judgeLineList[target];
+  const fresh = group => ({ group, target: Symbol() });
+  if (o.destination === 'mixed') {
+    if (o.group !== 'individual' || o.targets.length !== entries.length) throw Error('混合拆线须为每个音符指定一个目标');
+    const byEntry = new Map(entries.map((entry, i) => [entry, o.targets[i]]));
+    const parents = new Map();
+    const seen = new Set();
+    return ordered.map(entry => {
+      const target = byEntry.get(entry);
+      if (target === null || target === 'new') return fresh([entry]);
+      if (!existing(target) && !(typeof target === 'string' && /^new:\d+$/.test(target))) throw Error('所选目标判定线无效');
+      if (o.mode === 'bound' && seen.has(target)) throw Error('绑线拆目标重复，每个音符必须独占目标线');
+      seen.add(target);
+      if (typeof target === 'string') {
+        if (parents.has(target) && parents.get(target) !== entry.lineIndex) throw Error('不同来源的音符不能共用一条新线');
+        parents.set(target, entry.lineIndex);
+      }
+      return { group: [entry], target };
+    });
+  }
+  if (o.destination === 'existing') {
+    if (Array.from(o.targets).some(target => !existing(target))) throw Error('所选目标判定线无效');
+    if (o.group === 'together') {
+      if (o.targets.length !== 1) throw Error('所选目标线数量与拆分音符数不匹配');
+      return [{ group: ordered, target: o.targets[0] }];
+    }
+    const freshCount = o.newLineCount ?? 0;
+    if (!Number.isInteger(freshCount) || freshCount < 0 || freshCount > ordered.length) throw Error('新线数量无效');
+    const remaining = ordered.length - freshCount;
+    if (o.targets.length > remaining || (!o.targets.length && remaining) || (o.mode === 'bound' && o.targets.length !== remaining)) throw Error('所选目标线数量与拆分音符数不匹配');
+    return ordered.map((entry, i) => i < freshCount ? fresh([entry]) : { group: [entry], target: o.targets[(i - freshCount) % o.targets.length] });
+  }
+  if (o.mode === 'bound') {
+    if (o.newLineCount != null && o.newLineCount !== ordered.length) throw Error('绑线拆每个音符必须独占一条新线');
+    return ordered.map(entry => fresh([entry]));
+  }
+  const sources = new Map();
+  for (const entry of ordered) {
+    if (!sources.has(entry.lineIndex)) sources.set(entry.lineIndex, []);
+    sources.get(entry.lineIndex).push(entry);
+  }
+  const count = o.newLineCount ?? (o.group === 'individual' ? ordered.length : sources.size);
+  if (!Number.isInteger(count) || count < sources.size || count > ordered.length) throw Error(`新线数量必须为 ${sources.size} 至 ${ordered.length}（每个来源至少一条）`);
+  if (count === ordered.length && o.group === 'individual') return ordered.map(entry => fresh([entry]));
+  const buckets = [...sources.values()].map(notes => ({ notes, count: 1 }));
+  for (let n = sources.size; n < count; n++) {
+    let choice;
+    for (const bucket of buckets) if (bucket.count < bucket.notes.length && (!choice || bucket.notes.length / bucket.count > choice.notes.length / choice.count)) choice = bucket;
+    choice.count++;
+  }
+  return buckets.flatMap(({ notes, count }) => {
+    const groups = Array.from({ length: count }, () => []);
+    notes.forEach((entry, i) => groups[i % count].push(entry));
+    return groups.map(fresh);
+  });
 }
 function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, duration, o) {
   const reverseHold = o.reverseHold;
@@ -132,25 +195,23 @@ function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, dur
 export function splitNotes(chart, entries, options = {}) {
   const o = { group: 'together', destination: 'new', targets: [], mode: 'normal', leadBeats: 4, reverseHold: false, ...FIT_DEFAULTS, ...options };
   check(chart, entries, o);
-  preflightTargets(chart, entries, o);
-  const tempo = new TempoMap(chart.BPMList), output = clone(chart);
-  const duration = chartDuration(chart, tempo, o.durationSeconds);
-  const ordered = [...entries].sort((a, b) => tempo.seconds(chart.judgeLineList[a.lineIndex].notes[a.index].startTime, chart.judgeLineList[a.lineIndex].bpmfactor ?? 1) - tempo.seconds(chart.judgeLineList[b.lineIndex].notes[b.index].startTime, chart.judgeLineList[b.lineIndex].bpmfactor ?? 1));
-  const groups = o.group === 'individual' ? ordered.map(e => [e]) : o.destination === 'new' ? [...new Set(ordered.map(e => e.lineIndex))].map(index => ordered.filter(e => e.lineIndex === index)) : [ordered];
-  const created = [], destinations = [], additions = new Map();
-  for (let i = 0; i < groups.length; i++) {
-    const group = groups[i], first = group[0], source = chart.judgeLineList[first.lineIndex];
-    const targetIndex = o.destination === 'new' ? output.judgeLineList.length : o.targets[i];
-    if (o.mode === 'bound' && o.destination === 'existing') {
-      let ancestor = first.lineIndex; const visited = new Set();
-      while (ancestor >= 0 && chart.judgeLineList[ancestor]) {
-        if (ancestor === targetIndex || visited.has(ancestor)) throw Error("绑定该目标线会形成父线循环");
-        visited.add(ancestor); ancestor = Number(chart.judgeLineList[ancestor].father ?? -1);
-      }
+  const tempo = new TempoMap(chart.BPMList);
+  const groups = planTargets(chart, entries, orderEntries(chart, entries, tempo), o);
+  preflightTargets(chart, entries, o, groups.map(({ target }) => target).filter(Number.isInteger));
+  const output = clone(chart), duration = chartDuration(chart, tempo, o.durationSeconds);
+  const created = [], destinations = [], additions = new Map(), newTargets = new Map();
+  for (const { group, target } of groups) {
+    const first = group[0], source = chart.judgeLineList[first.lineIndex];
+    const isNew = !Number.isInteger(target);
+    if (isNew && !newTargets.has(target)) {
+      const index = output.judgeLineList.length;
+      output.judgeLineList.push(hiddenChild(source, first.lineIndex, tempo, duration));
+      newTargets.set(target, index);
+      created.push(index);
     }
-    if (o.destination === 'new') { output.judgeLineList.push(hiddenChild(source, first.lineIndex, tempo, duration)); created.push(targetIndex); }
+    const targetIndex = isNew ? newTargets.get(target) : target;
     const destination = output.judgeLineList[targetIndex];
-    if(o.mode==='bound' && o.destination==='existing') {
+    if(o.mode==='bound' && !isNew) {
       // Match every new-child runtime property (cover, texture, controls, etc.).
       // Keep only the selected target's display identity; its content passed preflight.
       const name=destination.Name, group=destination.Group, identity=destination._rpeCollabId, inherited=hiddenChild(source,first.lineIndex,tempo,duration);

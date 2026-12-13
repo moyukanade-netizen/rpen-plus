@@ -1,3 +1,4 @@
+import { deviceLogin } from './lobby-device.mjs';
 import { localPreferences } from '@rpen/platform/local-preferences.mjs';
 import{installLobbyWindow}from'./lobby-window.mjs';
 import { installLobbyEntry } from './lobby-entry.mjs';
@@ -106,11 +107,15 @@ export function installLobby(api, settings) {
   const abortRequests = () => { for (const c of controllers) c.abort(); controllers.clear(); };
   function disconnect() { clearTimeout(handshakeTimer); handshakeTimer = null; clearTimeout(retryTimer); retryTimer = null; const old = socket; socket = null; if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; old.close(); } }
   function invalidate() { closeAvatarSettings(); generation++; roomGeneration++; refreshGeneration++; avatarOperation++; historyController?.abort(); historyMeta.clear(); authBusy = false; abortRequests(); disconnect(); histories.clear(); unread.clear(); drafts.clear(); rooms = { joined: [], public: [] }; roomId = ''; attempts = 0; }
-  function expire() { invalidate(); token = ''; user = null; persist(); status.textContent = '登录已过期，请重新登录'; render(); }
-  async function request(path, { body, method = body ? 'POST' : 'GET', authenticated = true, signal, avatarRequest = false } = {}) {
+  let remember = true;
+  const device = deviceLogin(endpoint.origin);
+  const forget = () => device.clear().catch(() => { if (!disposed && globalThis.indexedDB) report(Error('未能清除本机登录记录，请检查应用存储。')); });
+  function expire() { invalidate(); token = ''; user = null; void forget(); persist(); status.textContent = '登录已过期，请重新登录'; render(); }
+  async function request(path, { body, method = body ? 'POST' : 'GET', authenticated = true, signal, avatarRequest = false, pendingLogin = '' } = {}) {
     const current = generation, c = new AbortController(); controllers.add(c); const cancel = () => c.abort(); signal?.addEventListener('abort', cancel, { once: true }); if (signal?.aborted) c.abort(); const timer = setTimeout(() => c.abort(), 20000);
     try {
-      const response = await fetch(endpoint.api + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(authenticated && token ? { Authorization: 'Bearer ' + token } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: c.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
+      const authorization = authenticated && (pendingLogin || token);
+      const response = await fetch(endpoint.api + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(authorization ? { Authorization: 'Bearer ' + authorization } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: c.signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
       if (disposed || current !== generation) throw Error('操作已取消');
       if (authenticated && [401, 403].includes(response.status)) { if (response.status === 401) expire(); throw Error('认证失败'); }
       if (avatarRequest && [404, 405, 501].includes(response.status)) throw Error('此大厅服务暂不支持头像设置，请升级服务后重试');
@@ -174,14 +179,23 @@ export function installLobby(api, settings) {
     card.append(brand, node('h3', copy[0]), node('p', copy[1], 'lobby-auth-description'));
     const form = node('form', '', 'lobby-auth-form'), inputs = {};
     form.setAttribute('data-agent-private', '');
-    const changeMode = mode => { if (authBusy) return; if (inputs.email) authEmail = inputs.email.value.trim(); if (inputs.nickname) nickname = inputs.nickname.value.trim().slice(0, 32); authMode = mode; status.textContent = ''; render(); };
+    const changeMode = mode => { if (authBusy) return; invalidate(); if (inputs.email) authEmail = inputs.email.value.trim(); if (inputs.nickname) nickname = inputs.nickname.value.trim().slice(0, 32); authMode = mode; status.textContent = ''; render(); };
     if (['guest', 'register'].includes(authMode)) { inputs.nickname = field(form, '昵称', 'text', nickname); inputs.nickname.autocomplete = 'nickname'; inputs.nickname.maxLength = 32; inputs.nickname.required = true; }
     if (authMode !== 'guest') { inputs.email = field(form, '邮箱', 'email', authEmail); inputs.email.required = true; inputs.email.oninput = () => { authEmail = inputs.email.value; }; }
     if (['login', 'register', 'reset'].includes(authMode)) { inputs.password = field(form, '密码', 'password'); inputs.password.autocomplete = authMode === 'login' ? 'current-password' : 'new-password'; inputs.password.required = true; if (authMode !== 'login') { inputs.password.minLength = 10; form.append(node('p', '密码至少 10 个字符', 'lobby-field-hint')); } }
     let confirmation;
     if (['register', 'reset'].includes(authMode)) { confirmation = field(form, '确认密码', 'password'); confirmation.required = true; confirmation.minLength = 10; }
     if (['verify', 'reset'].includes(authMode)) { inputs.code = field(form, '邮箱验证码'); inputs.code.autocomplete = 'one-time-code'; inputs.code.required = true; form.append(node('p', '若未收到验证码邮件，请检查垃圾箱或拒收邮件。', 'lobby-field-hint')); }
-    if (authMode === 'login') { const options = node('div', '', 'lobby-auth-options'); options.append(node('span', '登录仅在本次大厅会话有效。'), button('忘记密码？', () => changeMode('request'))); form.append(options); }
+    let rememberBox;
+    if (authMode === 'login' || authMode === 'verify') {
+      const options = node('div', '', 'lobby-auth-options'), label = node('label', '保持登录');
+      rememberBox = node('input'); rememberBox.type = 'checkbox'; rememberBox.checked = remember;
+      rememberBox.setAttribute('aria-label', '保持登录');
+      rememberBox.onchange = () => { remember = rememberBox.checked; if (!remember) void forget(); };
+      label.prepend(rememberBox); options.append(label);
+      if (authMode === 'login') options.append(button('忘记密码？', () => changeMode('request')));
+      form.append(options);
+    }
     const error = node('p', '', 'lobby-auth-error'); error.setAttribute('role', 'alert'); error.setAttribute('aria-live', 'polite');
     const submit = node('button', authBusy ? '请稍候…' : copy[2], 'lobby-primary'); submit.type = 'submit'; submit.disabled = authBusy; form.append(error, submit);
     form.onsubmit = async event => {
@@ -197,7 +211,16 @@ export function installLobby(api, settings) {
       try {
         const data = await request('/auth/' + paths[mode], { body, authenticated: false }); if (disposed || current !== generation) return;
         const auth = data.auth ?? data;
-        if (typeof auth.token === 'string' && auth.user?.id) { token = auth.token; user = auth.user; registrationId = ''; registrationEmail = ''; nickname = String(user.nickname ?? body.nickname ?? '').slice(0, 32); persist(); render(); connectSocket(); await refreshRooms(); }
+        if (typeof auth.token === 'string' && auth.user?.id) {
+          token = auth.token; user = auth.user; registrationId = ''; registrationEmail = '';
+          nickname = String(user.nickname ?? body.nickname ?? '').slice(0, 32);
+          if (mode !== 'guest' && !user.guest && rememberBox?.checked) {
+            try { await device.save(token); }
+            catch { if (!disposed && current === generation) report(Error('无法加密保存登录状态，本次仍可使用，重启后请重新登录。')); }
+          } else await forget();
+          if (disposed || current !== generation) return;
+          persist(); render(); connectSocket(); await refreshRooms();
+        }
         else { if (data.verificationRequired) { registrationId = data.registrationId ?? ''; registrationEmail = body.email.toLowerCase(); authMode = 'verify'; } else if (mode === 'request') authMode = 'reset'; else if (mode === 'reset') authMode = 'login'; status.textContent = data.verificationRequired ? '验证码已发送，请验证邮箱。若未收到验证码邮件，请检查垃圾箱或拒收邮件。' : mode === 'request' ? '验证码已发送，请检查邮箱。若未收到验证码邮件，请检查垃圾箱或拒收邮件。' : mode === 'reset' ? '密码已重置，请登录' : '请求已提交，请检查邮箱'; render(); }
       } catch (failure) { if (current === generation) { report(failure); error.textContent = status.textContent; } } finally { for (const key of Object.keys(body)) body[key] = ''; if (current === generation) { authBusy = false;for(const input of Object.values(inputs))input.disabled=false;if(confirmation)confirmation.disabled=false; submit.disabled = false; submit.textContent = copy[2]; if (!user && authMode !== mode) render(); } }
     };
@@ -251,7 +274,7 @@ export function installLobby(api, settings) {
   function render() {
     if (disposed) return; roomList = chat = roomCount = chatLog = chatHeading = null; chatRoom = ''; content.replaceChildren(); content.setAttribute('data-view', user ? 'chat' : 'auth'); renderCollaboration(); if (!user) { renderAuth(); return; }
     const columns = node('div', '', 'lobby-columns'), sidebar = node('aside', '', 'lobby-sidebar'); columns.append(sidebar); content.append(columns);
-    const actions = node('div', '', 'lobby-user'); actions.append(node('span', `${user.nickname}${user.guest ? '（游客）' : ''}`), button('个人头像设置', renderAvatarSettings), button('刷新', refreshRooms), button('重连', () => { disconnect(); attempts = 0; connectSocket(); }), button('退出登录', () => { const oldToken = token; invalidate(); token = ''; user = null; persist(); render(); status.textContent = '已退出登录'; const c = new AbortController(); controllers.add(c); const timer = setTimeout(() => c.abort(), 10000); fetch(endpoint.api + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + oldToken }, credentials: 'omit', redirect: 'error', signal: c.signal }).catch(() => {}).finally(() => { clearTimeout(timer); controllers.delete(c); }); }));
+    const actions = node('div', '', 'lobby-user'); actions.append(node('span', `${user.nickname}${user.guest ? '（游客）' : ''}`), button('个人头像设置', renderAvatarSettings), button('刷新', refreshRooms), button('重连', () => { disconnect(); attempts = 0; connectSocket(); }), button('退出登录', () => { const oldToken = token; invalidate(); token = ''; user = null; void forget(); persist(); render(); status.textContent = '已退出登录'; const c = new AbortController(); controllers.add(c); const timer = setTimeout(() => c.abort(), 10000); fetch(endpoint.api + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + oldToken }, credentials: 'omit', redirect: 'error', signal: c.signal }).catch(() => {}).finally(() => { clearTimeout(timer); controllers.delete(c); }); }));
     roomCount = node('span', `已加入 ${rooms.joined.length} 个房间`, 'lobby-room-count'); actions.append(roomCount); sidebar.append(actions);
     roomList = node('nav', '', 'lobby-rooms'); roomList.setAttribute('aria-label', '大厅房间'); sidebar.append(roomList); const roomTools = node('div', '', 'lobby-room-tools'); sidebar.append(roomTools);
     const join = node('form', '', 'lobby-join'), joinId = field(join, '加入房间 ID'), joinPassword = field(join, '加入房间密码', 'password'), joinButton = node('button', '按 ID 加入'); joinButton.type = 'submit'; join.append(joinButton); join.onsubmit = async event => { event.preventDefault(); event.stopPropagation(); if (locked() || joinButton.disabled) return; const id = joinId.value, password = joinPassword.value; joinPassword.value = ''; joinButton.disabled = true; try { await joinRoom(id, password); } catch (error) { report(error); } finally { joinButton.disabled = false; } }; const joinDetails = node('details'), joinSummary = node('summary', '通过房间 ID 加入（含密码房间）'); joinDetails.append(joinSummary, join); roomTools.append(joinDetails);
@@ -318,7 +341,28 @@ export function installLobby(api, settings) {
   on(header, 'pointerdown', event => { if (event.button !== 0 || event.target.closest('button,input,select,a') || locked()) return; const rect = panel.getBoundingClientRect(); drag = { id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top }; try { header.setPointerCapture?.(event.pointerId); } catch {} event.preventDefault(); event.stopPropagation(); });
   on(header, 'pointermove', event => { if (!drag || event.pointerId !== drag.id) return; panel.style.left = Math.max(0, Math.min((globalThis.innerWidth || 800) - panel.offsetWidth, event.clientX - drag.x)) + 'px'; panel.style.top = Math.max(0, Math.min((globalThis.innerHeight || 600) - panel.offsetHeight, event.clientY - drag.y)) + 'px'; panel.style.right = panel.style.bottom = 'auto'; });
   const endDrag = () => { const id = drag?.id; drag = null; if (id != null) try { header.releasePointerCapture?.(id); } catch {} }; on(header, 'pointerup', endDrag); on(header, 'pointercancel', endDrag); on(header, 'lostpointercapture', endDrag); cleanups.push(endDrag);
-  renderCollaboration(); render(); if (migrationFailed) report(Error('旧大厅偏好未能清理；不会使用其中的登录信息，请勿分享未经检查的完整谱面库。'));
+  async function resumeLogin() {
+    const current = generation;
+    const active = () => !disposed && current === generation && remember && authMode === 'login' && !user;
+    try {
+      const saved = await device.load();
+      if (!saved || !active()) return;
+      const profile = await request('/profile', { pendingLogin: saved });
+      if (!active()) return;
+      if (!profile.user?.id || profile.user.guest) { expire(); return; }
+      token = saved;
+      user = profile.user;
+      nickname = String(user.nickname ?? '').slice(0, 32);
+      persist(); render(); connectSocket(); await refreshRooms();
+    } catch {
+      if (active()) status.textContent = '暂时无法恢复登录，请检查连接或手动登录。';
+    } finally {
+      if (current === generation && !user) token = '';
+    }
+  }
+  renderCollaboration(); render();
+  if (globalThis.indexedDB) void resumeLogin();
+  if (migrationFailed) report(Error('旧大厅偏好未能清理；不会使用其中的登录信息，请勿分享未经检查的完整谱面库。'));
   function dispose() { if (disposed) return; disposed = true; invalidate(); token = ''; user = null; for (const cleanup of cleanups) cleanup(); style.remove(); toggle.remove(); panel.remove(); collaborationWindow.remove(); installations.delete(doc); api.signal?.removeEventListener('abort', dispose); }
   installations.set(doc, dispose); api.signal?.addEventListener('abort', dispose, { once: true }); if (api.signal?.aborted) dispose();
   return dispose;

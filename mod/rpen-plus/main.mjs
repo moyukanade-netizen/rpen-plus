@@ -46,6 +46,7 @@ import{installAudioBeatTool}from'./audio-beat-tool.mjs';
 import{installLineMinimap}from'./line-minimap.mjs';
 import{installInputMapping}from'./input-mapping.mjs';
 import{installMultiLinePan}from'./multi-line-pan.mjs';
+import{installFormatPaint}from'./format-paint.mjs';
 import{installExportIntegration}from'./export-integration.mjs';
 import{createSettings}from'./settings.mjs';import{installPanel}from'./panel.mjs';
 export function activate(api){
@@ -53,6 +54,7 @@ export function activate(api){
  const inherited=new Map(),legacyFor=id=>id==='bpm'&&globalThis.rpenMods?.runtime.loaded.has('tempo-offset-meter')?'tempo-offset-meter':({split:'one-click-split',bpm:'music-chart',intersection:'measure-intersection','hold-decoration':'hold-endpoint-decoration','ab-buttons':'rpe-feel'}[id]);
  const status=id=>id==='smooth-transitions'?(settings.get(id)?'已启用':'已关闭'):inherited.has(id)?'由旧模组提供':id==='line-shortcut-edit'?(settings.get(id)?settings.get('line-shortcut')?'已启用（依赖选线功能）':"需先开启“Ctrl＋数字选线”":'已关闭'):errors.has(id)?'加载失败：'+errors.get(id):!modules.has(id)?'尚未接入':active.has(id)?'已启用':'已关闭';
  const reconcile=id=>{if(!modules.has(id))return;try{if(!settings.get(id)||(id==='gpu-preview'&&settings.get('rpe-preview'))||(id==='storyboard-preview'&&settings.get('rpe-preview'))){active.get(id)?.();active.delete(id);inherited.delete(id);}else if(legacyFor(id)&&globalThis.rpenMods?.runtime.loaded.has(legacyFor(id))){active.get(id)?.();active.delete(id);inherited.set(id,legacyFor(id));errors.delete(id);return;}else if(!active.has(id)){const duplicate=legacyFor(id);if(duplicate&&globalThis.rpenMods?.runtime.loaded.has(duplicate)){inherited.set(id,duplicate);errors.delete(id);return;}inherited.delete(id);const dispose=modules.get(id)(api,settings);active.set(id,typeof dispose==='function'?dispose:()=>{});}errors.delete(id);}catch(e){errors.set(id,e.message);api.notify('RPEN++ '+id+'：'+e.message,'error');}};
+ modules.set('format-paint',installFormatPaint);
  modules.set('line-workbench',installLineWorkbench);
  modules.set('storyboard-preview',api=>installStoryboardScene(api));
  for(const id of modules.keys())reconcile(id);

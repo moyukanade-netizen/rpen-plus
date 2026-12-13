@@ -6,7 +6,7 @@ import { previewGpuInteropReason, rebasePreviewLayer, registerPreviewDrawLayer }
 import { createStoryboardGuideRenderer } from './storyboard-guides.mjs';
 import { installDenseScene } from './dense-scene.mjs';
 import { sampleStoryboardLine } from './storyboard-tracks.mjs';
-import { DEFAULT_LINE_WIDTH } from '@rpen/core/visual-constants.mjs';
+import { DEFAULT_LINE_WIDTH, DEFAULT_LINE_HEIGHT } from '@rpen/core/visual-constants.mjs';
 
 const nativeDraw = Preview.prototype.draw;
 const nativeScene = Preview.prototype.drawScene;
@@ -53,7 +53,7 @@ export function installStoryboardScene(api, { guides = true, sampling = true } =
       const isDefault = !line.Texture || line.Texture === 'line.png';
       const text = line.extended?.textEvents?.length;
       if (!text) {
-        const texture = isDefault ? { naturalWidth: DEFAULT_LINE_WIDTH, naturalHeight: this.defaultLineThickness(line) }
+        const texture = isDefault ? { naturalWidth: DEFAULT_LINE_WIDTH, naturalHeight: this.defaultLineThickness?.(line) ?? DEFAULT_LINE_HEIGHT * this.lineScale }
           : this.images?.describe?.(line.Texture) ?? this.images?.images.get(line.Texture);
         if (!texture || texture.naturalWidth && !textureInViewport(texture, line, state, width, height, scale, renderViewport)) continue;
       }

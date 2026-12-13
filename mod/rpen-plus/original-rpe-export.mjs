@@ -154,6 +154,10 @@ export function createOriginalRpeExport(chart, assets, chartName, options = {}) 
   if (Number.isFinite(packed.rpeNextEditTime) && packed.chartTime === packed.rpeNextEditTime) delete packed.rpeNextEditTime;
   assertChart(packed);
   files.set(chartPath, encode.encode(stringifyPreservingNumbers(packed, compact === false ? 2 : 0) + (compact === false ? '\n' : '')));
-  files.set('info.txt', encode.encode(rpeInfo(info, prior)));
+  // Older hosts omit EditTime from the generated info, letting stale metadata win.
+  const editTime = snapshot.rpeNextEditTime;
+  const generated = Number.isFinite(editTime) && parseInfo(info).EditTime == null
+    ? info.trimEnd() + '\r\nEditTime: ' + editTime + '\r\n' : info;
+  files.set('info.txt', encode.encode(rpeInfo(generated, prior)));
   return { blob: writeZip(files), name: stem + '.pez' };
 }

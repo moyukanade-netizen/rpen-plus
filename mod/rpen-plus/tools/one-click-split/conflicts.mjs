@@ -10,12 +10,11 @@ function span(e) {
   try { return `[${beatValue(e.startTime)}, ${beatValue(e.endTime)}] 拍`; } catch { return '全时段（区间无效）'; }
 }
 /** Binding changes the parent for all time, so even disjoint authored content is unsafe. */
-export function preflightTargets(chart, entries, o) {
-  if (o.destination !== 'existing') return;
+export function preflightTargets(chart, entries, o, targets) {
+  if (o.mode !== 'bound' || !targets.length) return;
   const problems=[], sources=new Set(entries.map(e=>e.lineIndex));
-  if (new Set(o.targets).size !== o.targets.length) problems.push('目标线号重复，请为每组选择不同目标线');
-  if (o.mode !== 'bound') { if(problems.length) throw Error(problems.join('\n')); return; }
-  for (const index of new Set(o.targets)) {
+  if (new Set(targets).size !== targets.length) problems.push('目标线号重复，请为每组选择不同目标线');
+  for (const index of new Set(targets)) {
     const line=chart.judgeLineList[index];
     const add=(kind, interval='全时段')=>problems.push(`线号 ${index}：${kind}冲突，区间 ${interval}`);
     if(sources.has(index)) add('来源线/自身，目标必须为空的独立线');
