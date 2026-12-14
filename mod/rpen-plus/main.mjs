@@ -22,6 +22,7 @@ import{installNoteToggles}from'./note-toggles.mjs';
 import{installNumericSelectors}from'./numeric-selectors.mjs';
 import{installEasingRow}from'./easing-selector.mjs';
 import{installDirectSampling}from'./direct-sampling.mjs';
+import {installTraceRecorder} from './trace-recorder.mjs';
 import{installToolShortcuts}from'./tool-shortcuts.mjs';
 import{installBatchShortcuts}from'./batch-shortcuts.mjs';
 import{installCtrlCurve,installCtrlPlacementKeys}from'./ctrl-curve.mjs';
@@ -55,6 +56,7 @@ export function activate(api){
  const status=id=>id==='smooth-transitions'?(settings.get(id)?'已启用':'已关闭'):inherited.has(id)?'由旧模组提供':id==='line-shortcut-edit'?(settings.get(id)?settings.get('line-shortcut')?'已启用（依赖选线功能）':"需先开启“Ctrl＋数字选线”":'已关闭'):errors.has(id)?'加载失败：'+errors.get(id):!modules.has(id)?'尚未接入':active.has(id)?'已启用':'已关闭';
  const reconcile=id=>{if(!modules.has(id))return;try{if(!settings.get(id)||(id==='gpu-preview'&&settings.get('rpe-preview'))||(id==='storyboard-preview'&&settings.get('rpe-preview'))){active.get(id)?.();active.delete(id);inherited.delete(id);}else if(legacyFor(id)&&globalThis.rpenMods?.runtime.loaded.has(legacyFor(id))){active.get(id)?.();active.delete(id);inherited.set(id,legacyFor(id));errors.delete(id);return;}else if(!active.has(id)){const duplicate=legacyFor(id);if(duplicate&&globalThis.rpenMods?.runtime.loaded.has(duplicate)){inherited.set(id,duplicate);errors.delete(id);return;}inherited.delete(id);const dispose=modules.get(id)(api,settings);active.set(id,typeof dispose==='function'?dispose:()=>{});}errors.delete(id);}catch(e){errors.set(id,e.message);api.notify('RPEN++ '+id+'：'+e.message,'error');}};
  modules.set('format-paint',installFormatPaint);
+ modules.set('trace-recorder',installTraceRecorder);
  modules.set('line-workbench',installLineWorkbench);
  modules.set('storyboard-preview',api=>installStoryboardScene(api));
  for(const id of modules.keys())reconcile(id);

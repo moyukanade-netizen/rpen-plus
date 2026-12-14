@@ -187,6 +187,8 @@ export function installFreecam(api, settings) {
   const renderBounds=(width,height,scale)=>inverseRotatedBounds(width,height,cameraOrigin(width,height,scale),rotation);
   const rotateDraw=(context,width,height,scale,run)=>withScreenRotation(context,cameraOrigin(width,height,scale),rotation,run);
   const moved = () => center.x !== 0 || center.y !== 0 || rotation!==0;
+  const traceCamera=event=>{if(eligible(editor.chart))Object.assign(event.detail,{cx:center.x,cy:center.y,rotation});};
+  listen(life,canvas,'rpp-trace-camera',traceCamera);
   const gpuBlocked = () => settings.get('freecam') && (Boolean(drag) || moved());
   const reset = () => { finish(); center.x = center.y = rotation = 0;layoutRect=null;syncCameraUi(editor.chart); redraw(editor); };
   const cameraUi=document.createElement('div');cameraUi.className='rpp-freecam-ui';cameraUi.dataset.modInteractive='true';cameraUi.style.cssText='position:fixed;z-index:120;display:none;gap:6px;background:#111d;padding:5px;border-radius:5px';
