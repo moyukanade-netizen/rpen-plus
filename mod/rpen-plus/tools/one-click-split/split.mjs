@@ -52,7 +52,12 @@ function hiddenChild(source, parent, tempo, duration) {
   Object.assign(child, { Name: `${source.Name ?? 'Line'} split`, father: parent, rotateWithFather: true, notes: [], numOfNotes: 0 });
   delete child._rpeCollabId;
   child.eventLayers = [emptyLayer(endBeat)];
-  installSpeeds(child, source, tempo);
+  // Keep the editable speed track at the original layer index.
+  speedLayers(source, tempo).forEach((layer, i) => {
+    for (const e of layer.speedEvents) preservedSpeeds.add(e);
+    if (i === 0) child.eventLayers[0].speedEvents = layer.speedEvents;
+    else child.eventLayers.push(layer);
+  });
   for (const [key, events] of Object.entries(child.extended ?? {})) {
     if (Array.isArray(events)) child.extended[key] = events.map(clone).filter(item => Array.isArray(item?.startTime) && Array.isArray(item?.endTime)).map(item => { clampEvents(item, tempo, source.bpmfactor ?? 1, endBeat); return item; });
   }
@@ -140,12 +145,86 @@ function planTargets(chart, entries, ordered, o) {
     return groups.map(fresh);
   });
 }
-function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, duration, o) {
+// Conservative occupancy: use the runtime's integrated floor, not the speed at hit.
+// On non-monotone or transformed paths reserve the entire visible-time window.
+function smartPlan(chart, ordered, o, tempo, scene) {
+  const lines = chart.judgeLineList, bound = o.mode === 'bound';
+  const selected = new Set(ordered.map(e=>`${e.lineIndex}:${e.index}`));
+  const monotone = new Map();
+  function interval(note, src, dest, binding=false) {
+    const factor = lines[src].bpmfactor ?? 1, target = lines[dest], runtime = scene.lines[dest];
+    const hit = tempo.seconds(note.startTime,factor), end = note.type===2 ? Math.max(hit,tempo.seconds(note.endTime,factor)) : hit;
+    let start = Math.min(hit, Math.max(-Number(chart.META?.offset??0)/1000,hit-Math.max(0,note.visibleTime??999999)));
+    if (binding) start = Math.min(start,tempo.seconds(Math.max(0,beatValue(note.startTime)-o.leadBeats),factor));
+    if (!monotone.has(dest)) {
+      const safe=(target.eventLayers??[]).every(l=>(l?.speedEvents??[]).every(e=>e.start>=0&&e.end>=0&&!e.customEasing&&!e.bezier&&(e.easingType??1)===1)
+        && ['moveXEvents','moveYEvents','rotateEvents'].every(k=>(l?.[k]??[]).every(e=>!e.trajectory&&!e.customEasing&&e.start===0&&e.end===0)));
+      monotone.set(dest,safe && (target.father??-1)<0 && (target.yControl??[]).every(c=>c.y===1) && (target.extended?.inclineEvents??[]).every(e=>!e.start&&!e.end));
+    }
+    const speed = Math.abs(note.speed??1);
+    if (monotone.get(dest) && speed>0 && !note.speedCurve) {
+      const limit = (540+Math.max(160,160*Math.abs(note.size??1)))/speed + Math.abs(note.yOffset??0);
+      const floor = runtime.floor(hit);
+      if (floor-runtime.floor(start)>limit) {
+        let a=start,b=hit;
+        for(let i=0;i<42;i++){const mid=(a+b)/2;if(floor-runtime.floor(mid)>limit)a=mid;else b=mid;}
+        start=a;
+      }
+    }
+    if(binding) start=Math.min(start,tempo.seconds(Math.max(0,beatValue(note.startTime)-o.leadBeats),factor));
+    return {start,hit,end,src,hold:note.type===2};
+  }
+  const conflict=(a,b)=>a.start<=b.end+1e-8 && b.start<=a.end+1e-8;
+  const reservations=new Map(), plan=[], parents=new Map();
+  const noteOf=e=>lines[e.lineIndex].notes[e.index];
+  const windowOf=(e,d=e.lineIndex)=>interval(noteOf(e),e.lineIndex,d,bound);
+  const compatible=(slot,w)=>!slot.some(v=>conflict(v,w)||bound&&(v.src!==w.src||v.hold||w.hold));
+  const reserve=(e,target,w)=>{
+    const slot=reservations.get(target)??[];
+    if(!compatible(slot,w))throw Error(`第 ${beatValue(noteOf(e).startTime)} 拍目标冲突：音符占用区间重叠或绑线不兼容，请增加目标线`);
+    slot.push(w);reservations.set(target,slot);plan.push({group:[e],target});
+  };
+  const byStart=ordered.map(e=>({e,w:windowOf(e)})).sort((a,b)=>a.w.start-b.w.start||a.w.hit-b.w.hit);
+  if(o.destination==='new'){
+    const count=o.newLineCount??ordered.length;
+    if(!Number.isInteger(count)||count<1||count>ordered.length)throw Error('新线数量无效');
+    const pools=new Map();let peak;
+    for(const {e,w} of byStart){
+      if(!pools.has(w.src))pools.set(w.src,[]);
+      const pool=pools.get(w.src);let target=pool.find(t=>compatible(reservations.get(t),w));
+      if(!target){target=Symbol();pool.push(target);if(reservations.size===count)peak=e;}
+      reserve(e,target,w);
+    }
+    if(reservations.size>count)throw Error(`第 ${beatValue(noteOf(peak).startTime)} 拍目标线不足：安全分配需要 ${reservations.size} 条，当前 ${count} 条（双押、入窗重叠及 Hold 占用不能共线）`);
+    let extra=count-reservations.size;
+    for(const item of plan){if(!extra)break;const slot=reservations.get(item.target);if(slot.length>1){slot.pop();item.target=Symbol();extra--;}}
+  } else {
+    const fixed=o.destination==='mixed'?new Map(o.originalEntries.map((e,i)=>[e,o.targets[i]])):null;
+    if(fixed&&o.targets.length!==ordered.length)throw Error('混合拆线须为每个音符指定目标');
+    if(!fixed&&!o.targets.length)throw Error('请至少选择一条已有目标线');
+    for(const d of new Set(o.targets))if(Number.isInteger(d)&&lines[d]){
+      reservations.set(d,(lines[d].notes??[]).flatMap((n,i)=>selected.has(`${d}:${i}`)?[]:[interval(n,d,d)]));
+    }else if(!fixed||!(d===null||d==='new'||typeof d==='string'&&/^new:\d+$/.test(d)))throw Error('目标线无效');
+    for(const {e,w} of byStart){
+      const raw=fixed?.get(e);let choice;
+      for(const t of fixed?[raw===null||raw==='new'?Symbol():raw]:o.targets){
+        if(typeof t==='string'){if(parents.has(t)&&parents.get(t)!==w.src)throw Error('不同来源不能共享新线');parents.set(t,w.src);}
+        const actual=Number.isInteger(t)&&!bound?windowOf(e,t):w;
+        if(compatible(reservations.get(t)??[],actual)){choice={t,actual};break;}
+      }
+      if(!choice)throw Error(`第 ${beatValue(noteOf(e).startTime)} 拍没有可复用目标线：请检查双押、入窗重叠、Hold 占用或父线，增加或更换目标线`);
+      reserve(e,choice.t,choice.actual);
+    }
+  }
+  const rank=new Map(ordered.map((entry,i)=>[entry,i]));
+  return plan.sort((a,b)=>rank.get(a.group[0])-rank.get(b.group[0]));
+}
+function bind(sourceChart, sourceIndex, noteIndex, destination, tempo, lead, duration, o, scene) {
   const reverseHold = o.reverseHold;
   const source = sourceChart.judgeLineList[sourceIndex], note = source.notes[noteIndex];
-  const factor = source.bpmfactor ?? 1, endBeat = tempo.beat(duration, factor);
+  const factor = source.bpmfactor ?? 1, endBeat = tempo.beat(Math.max(0,duration - Number(sourceChart.META?.offset??0)/1000), factor);
   const hit = beatValue(note.startTime), from = Math.max(0, Math.min(endBeat, hit - lead)), until = Math.max(from, Math.min(endBeat, hit));
-  const scene = new SceneRuntime(); scene.compile(sourceChart, tempo);
+  if (!scene) { scene = new SceneRuntime(); scene.compile(sourceChart, tempo); }
   const runtime = scene.lines[sourceIndex], entry = runtime.notes[noteIndex];
   const side = Number(note.above ?? 1) === 1 ? 1 : -1;
   const offsetY = (note.yOffset ?? 0) * (note.speed ?? 1) * side;
@@ -196,8 +275,16 @@ export function splitNotes(chart, entries, options = {}) {
   const o = { group: 'together', destination: 'new', targets: [], mode: 'normal', leadBeats: 4, reverseHold: false, ...FIT_DEFAULTS, ...options };
   check(chart, entries, o);
   const tempo = new TempoMap(chart.BPMList);
-  const groups = planTargets(chart, entries, orderEntries(chart, entries, tempo), o);
-  preflightTargets(chart, entries, o, groups.map(({ target }) => target).filter(Number.isInteger));
+  if (o.allocation==='smart' && o.group==='individual' && o.destination==='new' && o.newLineCount===entries.length) o.allocation='exclusive';
+  const smart = o.allocation === 'smart' && o.group === 'individual';
+  const ordered = orderEntries(chart, entries, tempo);
+  const scene = smart || o.mode === 'bound' ? new SceneRuntime() : null;
+  scene?.compile(chart,tempo);
+  const groups = smart ? smartPlan(chart,ordered,{...o,originalEntries:entries},tempo,scene) : planTargets(chart, entries, ordered, o);
+  const targets = groups.map(({ target }) => target).filter(Number.isInteger);
+  preflightTargets(chart, entries, o, smart ? [...new Set(targets)] : targets);
+  const boundUses=new Map();
+  if(smart && o.mode==='bound')for(const {target} of groups)boundUses.set(target,(boundUses.get(target)??0)+1);
   const output = clone(chart), duration = chartDuration(chart, tempo, o.durationSeconds);
   const created = [], destinations = [], additions = new Map(), newTargets = new Map();
   for (const { group, target } of groups) {
@@ -211,7 +298,7 @@ export function splitNotes(chart, entries, options = {}) {
     }
     const targetIndex = isNew ? newTargets.get(target) : target;
     const destination = output.judgeLineList[targetIndex];
-    if(o.mode==='bound' && !isNew) {
+    if(o.mode==='bound' && !isNew && !additions.has(targetIndex)) {
       // Match every new-child runtime property (cover, texture, controls, etc.).
       // Keep only the selected target's display identity; its content passed preflight.
       const name=destination.Name, group=destination.Group, identity=destination._rpeCollabId, inherited=hiddenChild(source,first.lineIndex,tempo,duration);
@@ -220,7 +307,23 @@ export function splitNotes(chart, entries, options = {}) {
       if(group!==undefined) destination.Group=group;
       if(identity!==undefined) destination._rpeCollabId=identity;
     }
-    if (o.mode === 'bound') additions.set(targetIndex, [bind(chart, first.lineIndex, first.index, destination, tempo, o.leadBeats, duration, o)]);
+    if (o.mode === 'bound') {
+      const repeated = additions.has(targetIndex), working = repeated ? {extended:{}} : destination;
+      const moved = bind(chart,first.lineIndex,first.index,working,tempo,o.leadBeats,duration,o,scene);
+      if ((boundUses.get(target)??0)>1) {
+        const hit=beatValue(moved.startTime), from=Math.max(0,hit-o.leadBeats), factor=source.bpmfactor??1;
+        if (!(hit>from) || tempo.seconds(hit,factor)>duration-Number(chart.META?.offset??0)/1000) throw Error('绑线复用需要有效的提前下落区间');
+        // A stationary bound note must not appear on a previous note's motion.
+        moved.visibleTime=Math.min(moved.visibleTime??999999,tempo.seconds(hit,factor)-tempo.seconds(from,factor));
+        if(repeated)for(const key of ['moveXEvents','moveYEvents']){
+          const track=destination.eventLayers[0][key], next=working.eventLayers[0][key].slice(2);
+          if(!next.length||beatValue(track.at(-1).endTime)>=beatValue(next[0].startTime))throw Error('绑线位移冲突，请增加线数');
+          track.push(...next);
+        }
+      }
+      if(!repeated)additions.set(targetIndex,[]);
+      additions.get(targetIndex).push(moved);
+    }
     else {
       const moved = group.map(e => {
         const sourceLine = chart.judgeLineList[e.lineIndex], note = clone(sourceLine.notes[e.index]);
@@ -251,6 +354,7 @@ export function splitNotes(chart, entries, options = {}) {
     };
     for(const [li,layer] of (line.eventLayers??[]).entries())if(layer)for(const key of eventTypes){
       const events=layer[key]??[];
+      if (key==='speedEvents' && o.mode==='normal') continue;
       if(li===0&&key==='speedEvents'){
         for(const ev of events)if(!(beatValue(ev.startTime)===0&&beatValue(ev.endTime)===1))visit(ev);
         layer[key]=events.filter(ev=>beatValue(ev.endTime)>beatValue(ev.startTime)).sort(sort);

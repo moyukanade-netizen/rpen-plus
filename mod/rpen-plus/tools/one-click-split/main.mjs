@@ -39,7 +39,8 @@ export function activate(api) {
     const field=(name,control)=>{const l=document.createElement('label'),s=document.createElement('span');s.textContent=name;l.append(s,control);dialog.append(l);return l;};
     const select=options=>{const c=document.createElement('select');for(const[v,text]of options)c.add(new Option(text,v));return c;};
     const mode=select([['normal','正常下落拆'],['bound','绑线拆']]);mode.dataset.field='mode';field('拆线方式',mode);
-    const group=select([['together','一起拆线'],['individual','所有音符单独拆线']]);group.dataset.field='group';const groupField=field('分组',group);groupField.hidden=chosen.notes.length===1;
+    const group=select([['individual','单独拆线'],['together','一起拆线']]);group.dataset.field='group';const groupField=field('分组',group);groupField.hidden=chosen.notes.length===1;
+    const allocation=select([['smart','智能复用'],['cycle','循环分配（允许同时可见）']]);allocation.dataset.field='allocation';const allocationField=field('分配策略',allocation);
     const destination=select([['new','拆至新建线'],['existing','拆至已有线'],['mixed','混合：逐项指定目标']]);destination.dataset.field='destination';field('目标',destination);
     const sourceCount=new Set(chosen.notes.map(n=>n.lineIndex)).size, noteCount=chosen.notes.length;
     const newCount=document.createElement('input');newCount.type='number';newCount.min=String(sourceCount);newCount.max=String(noteCount);newCount.step='1';newCount.dataset.field='newLineCount';const newCountField=field('总新线数',newCount);
@@ -59,7 +60,8 @@ export function activate(api) {
       if(bound&&noteCount>1)group.value='individual';
       group.disabled=bound&&noteCount>1;
       if(lastGroup!==group.value){newCount.value=String(group.value==='individual'?noteCount:sourceCount);lastGroup=group.value;}
-      newCountField.hidden=bound||destination.value!=='new'||noteCount===sourceCount;
+      allocationField.hidden=bound||noteCount===1||(!mixed&&group.value==='together');
+      newCountField.hidden=destination.value!=='new'||noteCount===sourceCount;
       targetField.hidden=destination.value!=='existing';mixedField.hidden=!mixed;fitField.hidden=!bound;leadField.hidden=!bound;reverseField.hidden=!bound;reverseHold.disabled=!chosen.notes.some(e=>chart.judgeLineList[e.lineIndex].notes[e.index].type===2);
       const multiple=group.value==='individual'&&noteCount>1;let kept=false;for(const input of targets.querySelectorAll('input')){if(!multiple&&input.checked){if(kept)input.checked=false;kept=true;}input.type=multiple?'checkbox':'radio';}
       if(mixed&&!assignments.length){
@@ -74,8 +76,8 @@ export function activate(api) {
           row.append(text,target,shared);mixedTargets.append(row);assignments[positions.get(entry)]={entry,target,shared};
         }
       }
-      for(const {target,shared} of assignments){if(bound&&target.value==='shared')target.value='new';target.options[1].disabled=bound;shared.hidden=target.value!=='shared';}
-      hint.textContent=bound?'绑线拆：每个音符独占一条目标线，已有线必须是无后代的默认空线。速度拟合烘焙下落效果；冲突会列明并阻止。':mixed?'按判定时间列出音符；相同来源的音符填相同新线组号即可共用，已有线也可重复选。':destination.value==='new'?'每个来源至少一条新线，并保留对应父线。分组决定默认条数，可修改总数。':'保留已有线的原有运动与速度。单独拆线按实际判定时间和所选线号顺序循环分配。';
+      for(const {target,shared} of assignments){target.options[1].disabled=false;shared.hidden=target.value!=='shared';}
+      hint.textContent=bound?'同源普通音符可错峰复用，Hold 独占；已有线须为无后代的默认空线。复用会限制提前可见时长。':mixed?'按判定时间列出音符；相同来源的音符填相同新线组号即可共用，已有线也可重复选。':destination.value==='new'?'每个来源至少一条新线，并保留对应父线。分组决定默认条数，可修改总数。':'保留已有线的原有运动与速度。智能复用检查入窗、双押和已有音符，线数不足时不应用。';
     };
     mode.onchange=group.onchange=destination.onchange=refresh;refresh();cancel.onclick=()=>dialog.close();
     apply.onclick=()=>{error.textContent='';try{
@@ -90,7 +92,7 @@ export function activate(api) {
          if(!sharedGroups.has(key))sharedGroups.set(key,`new:${sharedGroups.size}`);
          return sharedGroups.get(key);
        }):[...targets.querySelectorAll('input:checked')].map(o=>Number(o.value));
-      const result=splitNotes(chart,chosen.notes,{mode:mode.value,group:mixed||noteCount===1?'individual':group.value,destination:destination.value,targets:selectedTargets,newLineCount:normal&&destination.value==='new'?newCount.valueAsNumber:undefined,leadBeats:Number(lead.value),speedFit:mode.value==='bound'&&speedFit.checked,fitPrecision:Number(api.settings.get('fit-precision')??.01),fitDensity:Number(api.settings.get('fit-density')??256),fitSubdivisions:Number(api.settings.get('fit-subdivisions')??2),reverseHold:mode.value==='bound'&&!reverseHold.disabled&&reverseHold.checked,durationSeconds:Number(editor.audio?.duration)});
+      const result=splitNotes(chart,chosen.notes,{mode:mode.value,group:mixed||noteCount===1?'individual':group.value,destination:destination.value,targets:selectedTargets,allocation:normal?allocation.value:'smart',newLineCount:destination.value==='new'?newCount.valueAsNumber:undefined,leadBeats:Number(lead.value),speedFit:mode.value==='bound'&&speedFit.checked,fitPrecision:Number(api.settings.get('fit-precision')??.01),fitDensity:Number(api.settings.get('fit-density')??256),fitSubdivisions:Number(api.settings.get('fit-subdivisions')??2),reverseHold:mode.value==='bound'&&!reverseHold.disabled&&reverseHold.checked,durationSeconds:Number(editor.audio?.duration)});
       commitSplit(editor.session,result.chart);
       editor.invalidate();dialog.close();api.notify(`已拆出 ${chosen.notes.length} 个音符，新建 ${result.created.length} 条线`);
     }catch(e){error.textContent=e.message||String(e);}};
