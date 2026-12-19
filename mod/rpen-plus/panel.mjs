@@ -182,6 +182,20 @@ function renderList(){
       check.onchange=()=>{settings.set(f.id,check.checked);updateRow(f.id);if(f.id==='line-shortcut')updateRow('line-shortcut-edit');renderNav();updateCount();syncAsideIdle();updateConflicts();};
       const text=el('div','rpp-row-text');const name=el('label','rpp-row-title',f.title);name.htmlFor=check.id;
       text.append(name,el('span','rpp-row-desc',f.description),el('span','rpp-row-usage',USAGE[f.id]??f.description));
+      if(f.id==='judge-area'){
+        const fields=el('div','rpp-judge-fields');
+        fields.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(156px,100%),1fr));gap:8px 14px;width:100%;margin-top:9px';
+        for(const [key,label,min,max] of [['judgeLead','提前时间（毫秒）',1,10000],['judgeOpacity','不透明度（%）',0,100],['judgeWidth','宽度（%）',1,500],['judgeColor','颜色']]){
+          const field=el('label','',label),input=el('input','rpp-input');
+          field.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:12px;min-width:0';
+          input.type=min==null?'color':'number';input.setAttribute('aria-label',label);input.value=settings.value(key);
+          input.style.cssText='width:74px;min-width:0;height:28px;box-sizing:border-box;padding:2px 5px';
+          if(min!=null){input.min=min;input.max=max;input.step=1;input.required=true;input.title=`${min}–${max}`;}
+          input.onchange=event=>{event.stopPropagation();try{if(input.checkValidity())settings.setValue(key,min==null?input.value:input.valueAsNumber);else notify(`${label}请输入 ${min}–${max} 的整数`);}catch(error){notify(error.message);}input.value=settings.value(key);};
+          field.append(input);fields.append(field);
+        }
+        fields.onclick=event=>event.stopPropagation();text.append(fields);
+      }
       if(f.id==='trace-recorder')for(const [key,label,items] of [['traceCanvas','录制画布',[['preview','谱面预览'],['standalone','独立画布']]],['traceStraight','直线键',['Shift','Ctrl','Alt'].map(x=>[x,x])]]){
         const select=el('select','rpp-input');select.setAttribute('aria-label',label);
         for(const [value,title] of items)select.add(new Option(label+'：'+title,value));

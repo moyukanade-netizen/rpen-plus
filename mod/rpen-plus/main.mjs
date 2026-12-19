@@ -47,6 +47,7 @@ import{installAudioBeatTool}from'./audio-beat-tool.mjs';
 import{installLineMinimap}from'./line-minimap.mjs';
 import{installInputMapping}from'./input-mapping.mjs';
 import{installMultiLinePan}from'./multi-line-pan.mjs';
+import {installJudgeArea} from './judge-area.mjs';
 import{installFormatPaint}from'./format-paint.mjs';
 import{installExportIntegration}from'./export-integration.mjs';
 import{createSettings}from'./settings.mjs';import{installPanel}from'./panel.mjs';
@@ -55,6 +56,8 @@ export function activate(api){
  const inherited=new Map(),legacyFor=id=>id==='bpm'&&globalThis.rpenMods?.runtime.loaded.has('tempo-offset-meter')?'tempo-offset-meter':({split:'one-click-split',bpm:'music-chart',intersection:'measure-intersection','hold-decoration':'hold-endpoint-decoration','ab-buttons':'rpe-feel'}[id]);
  const status=id=>id==='smooth-transitions'?(settings.get(id)?'已启用':'已关闭'):inherited.has(id)?'由旧模组提供':id==='line-shortcut-edit'?(settings.get(id)?settings.get('line-shortcut')?'已启用（依赖选线功能）':"需先开启“Ctrl＋数字选线”":'已关闭'):errors.has(id)?'加载失败：'+errors.get(id):!modules.has(id)?'尚未接入':active.has(id)?'已启用':'已关闭';
  const reconcile=id=>{if(!modules.has(id))return;try{if(!settings.get(id)||(id==='gpu-preview'&&settings.get('rpe-preview'))||(id==='storyboard-preview'&&settings.get('rpe-preview'))){active.get(id)?.();active.delete(id);inherited.delete(id);}else if(legacyFor(id)&&globalThis.rpenMods?.runtime.loaded.has(legacyFor(id))){active.get(id)?.();active.delete(id);inherited.set(id,legacyFor(id));errors.delete(id);return;}else if(!active.has(id)){const duplicate=legacyFor(id);if(duplicate&&globalThis.rpenMods?.runtime.loaded.has(duplicate)){inherited.set(id,duplicate);errors.delete(id);return;}inherited.delete(id);const dispose=modules.get(id)(api,settings);active.set(id,typeof dispose==='function'?dispose:()=>{});}errors.delete(id);}catch(e){errors.set(id,e.message);api.notify('RPEN++ '+id+'：'+e.message,'error');}};
+ const removeJudgeArea=installJudgeArea(api,settings);
+ modules.set('judge-area',()=>()=>{});
  modules.set('format-paint',installFormatPaint);
  modules.set('trace-recorder',installTraceRecorder);
  modules.set('line-workbench',installLineWorkbench);
@@ -86,5 +89,5 @@ export function activate(api){
    let outline=installSelectionOutline(api,settings);
   const off=settings.onChange(id=>{if(id==='rpe-preview'||id==='gpu-preview'){active.get('storyboard-preview')?.();active.delete('storyboard-preview');if(id==='rpe-preview'&&settings.get(id)){reconcile('gpu-preview');reconcile(id);}else{reconcile(id);if(id==='rpe-preview')reconcile('gpu-preview');}reconcile('storyboard-preview');}else if(id==='quickCurveMode'){active.get('ctrl-curve')?.();active.delete('ctrl-curve');reconcile('ctrl-curve');}else if(id==='lobbyServer'){active.get('lobby')?.();active.delete('lobby');reconcile('lobby');}else if(id==='grid-lines'){outline();for(const key of ['overlap-fan','selection-green']){active.get(key)?.();active.delete(key);}reconcile(id);for(const key of ['selection-green','overlap-fan'])reconcile(key);outline=installSelectionOutline(api,settings);}else reconcile(id);});const panel=installPanel(api,settings,status),toolShortcuts=installToolShortcuts(api,settings),managerEntries=installManagerEntries(api,settings),exportIntegration=installExportIntegration(api,settings),ctrlPlacementKeys=installCtrlPlacementKeys(api),quickCurveCompatibility=installQuickCurveCompatibility(api,settings),exactGridPlacement=installExactGridPlacement(api,settings),navigationTransition=installNavigationTransition(api,settings),smoothTransitions=installSmoothTransitions(api,settings);
  const legacySync=event=>{for(const id of modules.keys())if(legacyFor(id))reconcile(id);if(event?.id==='rpe-feel'){active.get('numeric-selectors')?.();active.delete('numeric-selectors');reconcile('numeric-selectors');}};const legacyLoaded=api.on('mod:loaded',legacySync),legacyUnloaded=api.on('mod:unloaded',legacySync);
- return()=>{inspectStoryboard();inspectRpe();inspectGpu();smoothTransitions();navigationTransition();exactGridPlacement();quickCurveCompatibility();ctrlPlacementKeys();exportIntegration();managerEntries();buttonStyle.remove();legacyLoaded();legacyUnloaded();toolShortcuts();panel();off();outline();for(const dispose of [...active.values()].reverse())dispose();active.clear();};
+ return()=>{removeJudgeArea();inspectStoryboard();inspectRpe();inspectGpu();smoothTransitions();navigationTransition();exactGridPlacement();quickCurveCompatibility();ctrlPlacementKeys();exportIntegration();managerEntries();buttonStyle.remove();legacyLoaded();legacyUnloaded();toolShortcuts();panel();off();outline();for(const dispose of [...active.values()].reverse())dispose();active.clear();};
 }
