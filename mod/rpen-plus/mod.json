@@ -3,7 +3,7 @@
   "api": 1,
   "id": "rpen-plus",
   "name": "RPEN++",
-  "version": "1.11.3",
+  "version": "1.11.4",
   "author": "Moyukanade",
   "description": "RPENext 0.14 编辑增强、快捷曲线、音频补白裁切与可选联机大厅。大厅默认关闭；启用后连接可配置的 lobby.concertor.uk，注册提交邮箱/密码，正式账号默认勾选保持登录，会话令牌在本机加密保存，可取消勾选；游客仅本次有效；本版大厅只提供聊天，不提供创建、加入、审批或分享谱面协作，不管理已有原生协作；市场更新访问 cn.skam.cc 并校验哈希。官网 rpenplus.concertor.uk",
   "entry": "main.mjs"

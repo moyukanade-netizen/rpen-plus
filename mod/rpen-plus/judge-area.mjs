@@ -40,7 +40,8 @@ export function installJudgeArea(api,settings){
   button.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="2" width="10" height="20" fill="currentColor" fill-opacity=".18"/><path d="M1 17h22M5 9h14"/></svg>';
   let live=true,unpatch=[];
   function options(){return {lead:settings.value('judgeLead'),width:settings.value('judgeWidth'),opacity:settings.value('judgeOpacity'),color:settings.value('judgeColor')};}
-  const on=()=>settings.get('judge-area');
+  let visible=true;
+  const on=()=>visible&&settings.get('judge-area');
   function place(){
     if(!live)return;
     const toolbar=document.querySelector('#rpe-classic-toolbar');
@@ -65,7 +66,7 @@ export function installJudgeArea(api,settings){
     }
     place();e.invalidate?.();
   }
-  button.onclick=()=>settings.set('judge-area',!on());
+  button.onclick=()=>{visible=!visible;refresh();};
   const observer=new MutationObserver(records=>{if(!button.isConnected||records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&n.matches?.('#rpe-classic-toolbar,.editor-toolbar,[data-rpp-format-paint-tool]'))))place();});
   observer.observe(document.body,{childList:true,subtree:true});document.addEventListener('rpen-editor-skin-changed',place);
   const off=settings.onChange(key=>{if(key.startsWith('judge'))refresh();});refresh();
