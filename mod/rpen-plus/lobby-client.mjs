@@ -3,6 +3,7 @@ import { localPreferences } from '@rpen/platform/local-preferences.mjs';
 import{installLobbyWindow}from'./lobby-window.mjs';
 import { installLobbyEntry } from './lobby-entry.mjs';
 import { installCollaborationWindow } from './collaboration-window.mjs';
+import { installLobbyCollaboration } from './lobby-collaboration.mjs';
 import { LOBBY_CSS } from './lobby-style.mjs';
 import { mergeLobbyHistory, boundRoomCache, formatLobbyDate, captureLobbyAnchor, restoreLobbyAnchor } from './lobby-history.mjs';
 import { AVATAR_PRESETS, drawAvatar, createAvatarNode, decodeAvatarSource, createAvatarCrop, waitForAvatarImage } from './lobby-avatar.mjs';
@@ -101,65 +102,30 @@ export function installLobby(api, settings) {
   function hideLobby(){panel.hidden=true;unlockFocus(panel);title();}
   function showLobby(){
     panel.hidden=false;
+    collaboration.refreshCards();
     if(roomId){unread.set(roomId,0);panel.setAttribute('data-page','chat');}
     title();renderRooms();
   }
   const title = () => { const count = [...unread.values()].reduce((a,b)=>a+b,0); toggle.textContent = heading.textContent = '大厅' + (count ? ` · 未读 ${count}` : ''); };
-  // Navigation only. The host owns the invitation, connection and document lifecycle.
-  let observedClient=null,memberKey='';
-  const project=node('h3'), summary=node('p','','lobby-hint'), members=node('ul','','lobby-members');
-  const actions=node('div','','lobby-collaboration-actions');
-  function nativeAction(label,control){
-    const action=button(label,()=>{
-      const host=editor.collaboration,trigger=doc.querySelector('#collaboration-tool');
-      if(!editor.hasDocument||editor.home||!host?.client||(!editor.activatePane&&!trigger))throw Error('请先在编辑器打开支持协作的谱面');
-      if(host[control]?.disabled)throw Error('协作状态已更新，请重新选择操作');
-      collaborationOpen=false;renderCollaboration();hideLobby();unlockFocus();
-      if(typeof editor.activatePane==='function')editor.activatePane('collaboration');else trigger.click();
-      host[control]?.focus?.();
-    });
-    actions.append(action);return action;
-  }
-  const createNative=nativeAction('前往创建','create'),joinNative=nativeAction('前往加入','invitation'),inviteNative=nativeAction('前往邀请','copy'),manageNative=nativeAction('管理协作','status');
-  const memberHeading=node('strong','协作成员');
-  nativeStatus.append(project,summary,actions,node('p','在 RPENext 原生面板确认操作。关闭此窗口不会退出协作。','lobby-hint'),memberHeading,members);
-  function observeClient(next){
-    if(next===observedClient)return;
-    observedClient?.removeEventListener?.('change',renderCollaboration);
-    observedClient=next;memberKey='';
-    next?.addEventListener?.('change',renderCollaboration);
-  }
-  cleanups.push(()=>observeClient(null));
+  const collaboration = installLobbyCollaboration({
+    editor, endpoint, node, button, request, receive, validateLobbyInvite, parseLobbyInvitation,
+    root: nativeStatus, status: collaborationStatus,
+    context: () => ({ disposed, open: collaborationOpen, generation, roomGeneration, user,
+      room: rooms.joined.find(r => r.id === roomId) }),
+    show: () => { collaborationOpen=true; renderCollaboration(); },
+  });
+  cleanups.push(collaboration.dispose);
   function renderCollaboration(){
     if(disposed)return;
     title();collaborationWindow.hidden=!collaborationOpen;
     collaborationEntry.setAttribute('aria-expanded',String(collaborationOpen));
-    if(!collaborationOpen){observeClient(null);return;}
-    const opened=editor.hasDocument&&!editor.home;
-    const host=opened?editor.collaboration:null,c=host?.client;
-    observeClient(c??null);
-    const active=!!c?.active,ready=active&&!!c.ready;
-    const people=active&&Array.isArray(c.members)?c.members:[];
-    collaborationStatus.textContent=!opened?'未打开谱面':!c?'当前版本未提供原生协作':ready?'已连接':active?'正在连接':'未连接';
-    project.textContent=opened?(editor.chart?.META?.name||editor.chartName||'未命名谱面'):'打开谱面后可以开始协作';
-    summary.textContent=active?`在线 ${people.filter(m=>m.online).length} / ${people.length} 人 · 待同步 ${c.queue?.length??0} 项${c.requests?.length?' · 待审批 '+c.requests.length+' 人':''}`:'聊天房间与协作会话相互独立。';
-    createNative.hidden=joinNative.hidden=!c||active;inviteNative.hidden=!ready;manageNative.hidden=!active;
-    createNative.disabled=!!host?.create?.disabled;joinNative.disabled=!!host?.join?.disabled;inviteNative.disabled=!!host?.copy?.disabled;
-    memberHeading.hidden=members.hidden=!people.length;
-    const signature=JSON.stringify(people.map(m=>[m.id,m.name,m.host,m.online,m.id===c.id]));
-    if(signature!==memberKey){
-      memberKey=signature;
-      members.replaceChildren(...people.map(m=>{
-        const line=node('li');line.setAttribute('data-online',String(!!m.online));
-        line.append(node('span',`${m.name??'成员'}${m.id===c.id?'（我）':''}`),node('small',`${m.host?'房主 · ':''}${m.online?'在线':'离线'}`));return line;
-      }));
-    }
+    collaboration.render();
   }
-  for(const name of ['editor:state','editor:chart'])cleanups.push(api.on?.(name,()=>{if(collaborationOpen)renderCollaboration();})??(()=>{}));
+  for(const name of ['editor:state','editor:chart'])cleanups.push(api.on?.(name,()=>{if(collaborationOpen)renderCollaboration();else collaboration.refreshCards();})??(()=>{}));
   const persist = () => { try { localPreferences.setItem(endpoint.key, JSON.stringify({ nickname })); } catch { status.textContent = '本机身份保存失败，本次会话仍可继续'; } };
   const abortRequests = () => { for (const c of controllers) c.abort(); controllers.clear(); };
   function disconnect() { clearTimeout(handshakeTimer); handshakeTimer = null; clearTimeout(retryTimer); retryTimer = null; const old = socket; socket = null; if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; old.close(); } }
-  function invalidate() { closeAvatarSettings(); generation++; roomGeneration++; refreshGeneration++; avatarOperation++; historyController?.abort(); historyMeta.clear(); authBusy = false; abortRequests(); disconnect(); histories.clear(); unread.clear(); drafts.clear(); rooms = { joined: [], public: [] }; roomId = ''; attempts = 0; }
+  function invalidate() { collaboration.reset(); closeAvatarSettings(); generation++; roomGeneration++; refreshGeneration++; avatarOperation++; historyController?.abort(); historyMeta.clear(); authBusy = false; abortRequests(); disconnect(); histories.clear(); unread.clear(); drafts.clear(); rooms = { joined: [], public: [] }; roomId = ''; attempts = 0; }
   let remember = true,rememberRevision=0;
   const device = deviceLogin(endpoint.origin);
   const forget = () => device.clear().catch(() => { if (!disposed && globalThis.indexedDB) report(Error('未能清除本机登录记录，请检查应用存储。')); });
@@ -297,6 +263,7 @@ export function installLobby(api, settings) {
   }
   function updateChatLog(id, older = false) {
     if (!chatLog || chatRoom !== id || roomId !== id) return;
+    collaboration.clearCards();
     const atBottom = chatLog.scrollHeight - chatLog.scrollTop - (chatLog.clientHeight ?? 0) < 40, top = chatLog.scrollTop;
     const anchor = captureLobbyAnchor(chatLog);
     const rows = [];
@@ -306,13 +273,15 @@ export function installLobby(api, settings) {
       const avatar = createAvatarNode(doc, message.user?.avatar ?? message.avatar, endpoint);
       const body = node('div', '', 'lobby-message-body'), meta = node('div', '', 'lobby-message-meta'), time = node('time');
       time.textContent = formatLobbyDate(message.createdAt);
-      meta.append(node('strong', name + '：')); if (mine) meta.append(node('span', '我', 'lobby-mine')); meta.append(time); body.append(meta, node('p', String(message.text ?? ''), 'lobby-message-text'));
-      if (message.invite) { const invite = node('div', '', 'lobby-invitation'); invite.append(node('p', '旧版邀请不可直接加入，请向房主索取原生邀请。'),button('查看协作',()=>{collaborationOpen=true;renderCollaboration();}));body.append(invite); }
+      meta.append(node('strong', name + '：')); if (mine) meta.append(node('span', '我', 'lobby-mine')); meta.append(time); body.append(meta);
+      if (message.invite) body.append(collaboration.card(message, mine, name));
+      else body.append(node('p', String(message.text ?? ''), 'lobby-message-text'));
       row.append(avatar, body); rows.push(row);
     }
-    chatLog.replaceChildren(...rows); if (!older && atBottom && !historyMeta.get(id)?.historical) chatLog.scrollTop = chatLog.scrollHeight; else restoreLobbyAnchor(chatLog, anchor); updateHistoryButton();
+    chatLog.replaceChildren(...rows); collaboration.refreshCards(); if (!older && atBottom && !historyMeta.get(id)?.historical) chatLog.scrollTop = chatLog.scrollHeight; else restoreLobbyAnchor(chatLog, anchor); updateHistoryButton();
   }
   function renderRooms() {
+    if(collaborationOpen)collaboration.render();
     if(!roomList)return;
     const filter=(roomFilter?.value??'').trim().toLowerCase();
     const matches=r=>`${r.name} ${r.id}`.toLowerCase().includes(filter);
@@ -334,6 +303,8 @@ export function installLobby(api, settings) {
     }));
   }
   function renderChat() {
+    collaboration.clearCards();
+    if(collaborationOpen)collaboration.render();
     if (!chat) return; chat.replaceChildren(); chatLog = chatHeading = null; chatRoom = roomId;
     const room = rooms.joined.find(r => r.id === roomId); if (!room) { panel.setAttribute('data-page','rooms');back.hidden=true;const empty=node('div','','lobby-empty');empty.append(node('h3','选择房间'),node('p','从列表打开会话，或通过房间 ID 加入。'));chat.append(empty);return; }
     const channel = node('div', '', 'lobby-channel-header'), channelTitle = node('div', '', 'lobby-channel-title'); chatHeading = node('strong', room.name); channelTitle.append(chatHeading); channel.append(channelTitle);
@@ -344,6 +315,7 @@ export function installLobby(api, settings) {
     form.onsubmit = async event => { event.preventDefault(); event.stopPropagation(); if (locked() || !input.value.trim() || submit.disabled) return; const id = roomId, current = generation, text = input.value.trim(); submit.disabled = true; try { const data = await request('/rooms/' + encodeURIComponent(id) + '/messages', { body: { text } }); if (current !== generation) return; if (input.value.trim() === text) { drafts.delete(id); if (roomId === id && chatRoom === id) input.value = ''; } receive(data.message ?? data); } catch (error) { report(error); } finally { submit.disabled = false; } }; chat.append(form);
   }
   function render() {
+    collaboration.clearCards();
     roomFilter=null;back.hidden=true;panel.setAttribute('data-page',user?'rooms':'auth');
     if (disposed) return; roomList = chat = roomCount = chatLog = chatHeading = null; chatRoom = ''; content.replaceChildren(); content.setAttribute('data-view', user ? 'chat' : 'auth'); renderCollaboration(); if (!user) { renderAuth(); return; }
     const columns = node('div', '', 'lobby-columns'), sidebar = node('aside', '', 'lobby-sidebar'); columns.append(sidebar); content.append(columns);
