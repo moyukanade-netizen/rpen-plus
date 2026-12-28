@@ -47,6 +47,8 @@ import{installAudioBeatTool}from'./audio-beat-tool.mjs';
 import{installLineMinimap}from'./line-minimap.mjs';
 import{installInputMapping}from'./input-mapping.mjs';
 import{installMultiLinePan}from'./multi-line-pan.mjs';
+import {installComparison} from './judge-comparison.mjs';
+import {installEventCut} from './event-cut.mjs';
 import {installJudgeArea} from './judge-area.mjs';
 import{installFormatPaint}from'./format-paint.mjs';
 import{installExportIntegration}from'./export-integration.mjs';
@@ -58,6 +60,8 @@ export function activate(api){
  const reconcile=id=>{if(!modules.has(id))return;try{if(!settings.get(id)||(id==='gpu-preview'&&settings.get('rpe-preview'))||(id==='storyboard-preview'&&settings.get('rpe-preview'))){active.get(id)?.();active.delete(id);inherited.delete(id);}else if(legacyFor(id)&&globalThis.rpenMods?.runtime.loaded.has(legacyFor(id))){active.get(id)?.();active.delete(id);inherited.set(id,legacyFor(id));errors.delete(id);return;}else if(!active.has(id)){const duplicate=legacyFor(id);if(duplicate&&globalThis.rpenMods?.runtime.loaded.has(duplicate)){inherited.set(id,duplicate);errors.delete(id);return;}inherited.delete(id);const dispose=modules.get(id)(api,settings);active.set(id,typeof dispose==='function'?dispose:()=>{});}errors.delete(id);}catch(e){errors.set(id,e.message);api.notify('RPEN++ '+id+'：'+e.message,'error');}};
  
  modules.set('judge-area',installJudgeArea);
+ modules.set('judge-comparison',installComparison);
+ modules.set('event-cut',installEventCut);
  modules.set('format-paint',installFormatPaint);
  modules.set('trace-recorder',installTraceRecorder);
  modules.set('line-workbench',installLineWorkbench);

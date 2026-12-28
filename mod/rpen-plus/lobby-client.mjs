@@ -66,20 +66,24 @@ export function installLobby(api, settings) {
   const node = (tag, text = '', cls = '') => { const n = doc.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n; };
   const button = (text, run) => { const n = node('button', text); n.type = 'button'; n.onclick = () => { const collaborationAction = collaborationWindow.contains?.(n); if (!locked()) return Promise.resolve().then(run).catch(error => report(error, collaborationAction)); }; return n; };
   const style = node('style', LOBBY_CSS); doc.head.append(style);
-  const toggle = button('大厅', () => { panel.hidden = !panel.hidden; if (panel.hidden) unlockFocus(panel); if (!panel.hidden && roomId) unread.set(roomId, 0); title(); renderRooms(); }); toggle.className = 'rpen-plus-lobby-toggle'; toggle.setAttribute('aria-label', '打开或隐藏大厅'); toggle.setAttribute('data-mod-interactive', 'true');
+  const toggle = button('大厅', () => panel.hidden ? showLobby() : hideLobby()); toggle.className = 'rpen-plus-lobby-toggle'; toggle.setAttribute('aria-label', '打开或隐藏大厅'); toggle.setAttribute('data-mod-interactive', 'true');
   const panel = node('section', '', 'rpen-plus-lobby'); panel.setAttribute('data-agent-private', ''); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '大厅'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('data-mod-interactive', 'true');
-  const header = node('header'), heading = node('h2', '大厅'); header.append(heading, button('关闭', () => { panel.hidden = true; unlockFocus(panel); title(); }));
+  const header = node('header'), heading = node('h2', '大厅');
   const status = node('p', '未登录', 'lobby-status'); status.setAttribute('role', 'status');
   let collaborationOpen=false;
-  const collaborationEntry=button('谱面协作',()=>{collaborationOpen=!collaborationOpen;renderCollaboration();if(!collaborationOpen)unlockFocus(collaborationWindow);});collaborationEntry.setAttribute('aria-expanded','false');header.append(collaborationEntry);
+  const collaborationEntry=button('谱面协作',()=>{collaborationOpen=!collaborationOpen;renderCollaboration();if(!collaborationOpen)unlockFocus(collaborationWindow);});collaborationEntry.setAttribute('aria-expanded','false');
+  const back=button('房间列表',()=>{panel.setAttribute('data-page','rooms');roomFilter?.focus?.();});
+  back.className='lobby-back';back.hidden=true;
+  header.append(back,heading,status,collaborationEntry,button('关闭',hideLobby));
   const nativeStatus = node('section', '', 'lobby-collaboration'); nativeStatus.setAttribute('aria-label', '谱面协作');nativeStatus.hidden=false;
   const collaborationWindow = node('section', '', 'rpen-plus-lobby rpen-plus-collaboration-window'); collaborationWindow.hidden = true; collaborationWindow.setAttribute('role','dialog'); collaborationWindow.setAttribute('aria-label','谱面协作'); collaborationWindow.setAttribute('aria-modal','false'); collaborationWindow.setAttribute('data-mod-interactive','true');
   const collaborationHeader = node('header'); collaborationHeader.append(node('h2','谱面协作'),button('关闭协作面板',()=>{collaborationOpen=false;renderCollaboration();unlockFocus(collaborationWindow);if(!panel.hidden)collaborationEntry.focus?.();}));
   const collaborationStatus = node('p', '', 'lobby-status'); collaborationStatus.setAttribute('role','status'); collaborationWindow.append(collaborationHeader, collaborationStatus, nativeStatus);
-  const content = node('div', '', 'lobby-content'); panel.append(header, status, content); doc.body.append(toggle, panel, collaborationWindow);
+  collaborationWindow.setAttribute('data-agent-private','');
+  const content = node('div', '', 'lobby-content'); panel.append(header, content); doc.body.append(toggle, panel, collaborationWindow);
   const geometry = installLobbyWindow({ toggle, panel, storage: localPreferences });
   cleanups.push(geometry, installLobbyEntry({ document: doc, toggle, settings, setFloating: geometry.setFloating }));
-  cleanups.push(api.on?.('mod:'+api.id+':lobby:open',()=>{if(locked())return;panel.hidden=false;if(roomId)unread.set(roomId,0);title();renderRooms();})??(()=>{}));
+  cleanups.push(api.on?.('mod:'+api.id+':lobby:open',()=>{if(!locked())showLobby();})??(()=>{}));
   let releaseFocusLock = null;
   const focusPanels = [panel, collaborationWindow];
   const inPanel = target => focusPanels.some(root => !root.hidden && root.contains?.(target));
@@ -94,20 +98,69 @@ export function installLobby(api, settings) {
   cleanups.push(installCollaborationWindow({ panel: collaborationWindow, header: collaborationHeader, storage: localPreferences, blocked: locked }));
   const safeMessage = error => { let safe = String(error?.message || '操作未完成，请检查连接、登录状态或输入后重试').replace(/[\r\n\t]/g, ' '); for (const secret of [token, ...[...histories.values()].flat().map(m => m.invite?.token)]) if (secret) safe = safe.split(secret).join('[已隐藏]'); return safe.replace(/(creationKey|token)(["'\s:=]+)[^\s,}]+/gi, '$1$2[已隐藏]').slice(0, 240); };
   const report = (error, collaborationError = false) => { if (!disposed) { const safe = safeMessage(error); status.textContent = safe; if (collaborationError) collaborationStatus.textContent = safe; (api.notify ?? editor?.notify)?.(safe, 'warning'); } };
-  // Chat-only until the native host can guarantee save isolation and enforce media destinations.
-  const title = () => { const count = [...unread.values()].reduce((a,b)=>a+b,0); toggle.textContent = heading.textContent = '大厅' + (count ? ` · 未读 ${count}` : ''); };
-  function renderCollaboration() {
-    if (disposed) return;
-    title(); collaborationWindow.hidden = !collaborationOpen;
-    collaborationEntry.setAttribute('aria-expanded',String(collaborationOpen));
-    collaborationStatus.textContent = '大厅谱面协作已暂停';
-    nativeStatus.replaceChildren(node('p', '为防止覆盖云端谱面或向未经授权的地址发送版本历史、素材及凭据，本版大厅不提供创建、加入或分享谱面协作。聊天室仍可正常使用，已有原生协作不受本大厅管理。', 'lobby-hint'));
+  function hideLobby(){panel.hidden=true;unlockFocus(panel);title();}
+  function showLobby(){
+    panel.hidden=false;
+    if(roomId){unread.set(roomId,0);panel.setAttribute('data-page','chat');}
+    title();renderRooms();
   }
+  const title = () => { const count = [...unread.values()].reduce((a,b)=>a+b,0); toggle.textContent = heading.textContent = '大厅' + (count ? ` · 未读 ${count}` : ''); };
+  // Navigation only. The host owns the invitation, connection and document lifecycle.
+  let observedClient=null,memberKey='';
+  const project=node('h3'), summary=node('p','','lobby-hint'), members=node('ul','','lobby-members');
+  const actions=node('div','','lobby-collaboration-actions');
+  function nativeAction(label,control){
+    const action=button(label,()=>{
+      const host=editor.collaboration,trigger=doc.querySelector('#collaboration-tool');
+      if(!editor.hasDocument||editor.home||!host?.client||(!editor.activatePane&&!trigger))throw Error('请先在编辑器打开支持协作的谱面');
+      if(host[control]?.disabled)throw Error('协作状态已更新，请重新选择操作');
+      collaborationOpen=false;renderCollaboration();hideLobby();unlockFocus();
+      if(typeof editor.activatePane==='function')editor.activatePane('collaboration');else trigger.click();
+      host[control]?.focus?.();
+    });
+    actions.append(action);return action;
+  }
+  const createNative=nativeAction('前往创建','create'),joinNative=nativeAction('前往加入','invitation'),inviteNative=nativeAction('前往邀请','copy'),manageNative=nativeAction('管理协作','status');
+  const memberHeading=node('strong','协作成员');
+  nativeStatus.append(project,summary,actions,node('p','在 RPENext 原生面板确认操作。关闭此窗口不会退出协作。','lobby-hint'),memberHeading,members);
+  function observeClient(next){
+    if(next===observedClient)return;
+    observedClient?.removeEventListener?.('change',renderCollaboration);
+    observedClient=next;memberKey='';
+    next?.addEventListener?.('change',renderCollaboration);
+  }
+  cleanups.push(()=>observeClient(null));
+  function renderCollaboration(){
+    if(disposed)return;
+    title();collaborationWindow.hidden=!collaborationOpen;
+    collaborationEntry.setAttribute('aria-expanded',String(collaborationOpen));
+    if(!collaborationOpen){observeClient(null);return;}
+    const opened=editor.hasDocument&&!editor.home;
+    const host=opened?editor.collaboration:null,c=host?.client;
+    observeClient(c??null);
+    const active=!!c?.active,ready=active&&!!c.ready;
+    const people=active&&Array.isArray(c.members)?c.members:[];
+    collaborationStatus.textContent=!opened?'未打开谱面':!c?'当前版本未提供原生协作':ready?'已连接':active?'正在连接':'未连接';
+    project.textContent=opened?(editor.chart?.META?.name||editor.chartName||'未命名谱面'):'打开谱面后可以开始协作';
+    summary.textContent=active?`在线 ${people.filter(m=>m.online).length} / ${people.length} 人 · 待同步 ${c.queue?.length??0} 项${c.requests?.length?' · 待审批 '+c.requests.length+' 人':''}`:'聊天房间与协作会话相互独立。';
+    createNative.hidden=joinNative.hidden=!c||active;inviteNative.hidden=!ready;manageNative.hidden=!active;
+    createNative.disabled=!!host?.create?.disabled;joinNative.disabled=!!host?.join?.disabled;inviteNative.disabled=!!host?.copy?.disabled;
+    memberHeading.hidden=members.hidden=!people.length;
+    const signature=JSON.stringify(people.map(m=>[m.id,m.name,m.host,m.online,m.id===c.id]));
+    if(signature!==memberKey){
+      memberKey=signature;
+      members.replaceChildren(...people.map(m=>{
+        const line=node('li');line.setAttribute('data-online',String(!!m.online));
+        line.append(node('span',`${m.name??'成员'}${m.id===c.id?'（我）':''}`),node('small',`${m.host?'房主 · ':''}${m.online?'在线':'离线'}`));return line;
+      }));
+    }
+  }
+  for(const name of ['editor:state','editor:chart'])cleanups.push(api.on?.(name,()=>{if(collaborationOpen)renderCollaboration();})??(()=>{}));
   const persist = () => { try { localPreferences.setItem(endpoint.key, JSON.stringify({ nickname })); } catch { status.textContent = '本机身份保存失败，本次会话仍可继续'; } };
   const abortRequests = () => { for (const c of controllers) c.abort(); controllers.clear(); };
   function disconnect() { clearTimeout(handshakeTimer); handshakeTimer = null; clearTimeout(retryTimer); retryTimer = null; const old = socket; socket = null; if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; old.close(); } }
   function invalidate() { closeAvatarSettings(); generation++; roomGeneration++; refreshGeneration++; avatarOperation++; historyController?.abort(); historyMeta.clear(); authBusy = false; abortRequests(); disconnect(); histories.clear(); unread.clear(); drafts.clear(); rooms = { joined: [], public: [] }; roomId = ''; attempts = 0; }
-  let remember = true;
+  let remember = true,rememberRevision=0;
   const device = deviceLogin(endpoint.origin);
   const forget = () => device.clear().catch(() => { if (!disposed && globalThis.indexedDB) report(Error('未能清除本机登录记录，请检查应用存储。')); });
   function expire() { invalidate(); token = ''; user = null; void forget(); persist(); status.textContent = '登录已过期，请重新登录'; render(); }
@@ -145,7 +198,7 @@ export function installLobby(api, settings) {
     if (!message || message.roomId == null || !rooms.joined.some(r => String(r.id) === String(message.roomId))) return;
     message = { ...message, roomId: String(message.roomId) };
     const old = histories.get(message.roomId) ?? [], next = mergeLobbyHistory(old, [message], message.roomId, historyMeta.get(message.roomId)?.historical ? 'older' : 'latest'); if (next === old) return; histories.set(message.roomId, next); boundRoomCache(histories, roomId); for (const key of historyMeta.keys()) if (!histories.has(key)) historyMeta.delete(key);
-    if (panel.hidden || roomId !== message.roomId) unread.set(message.roomId, (unread.get(message.roomId) ?? 0) + 1);
+    if (panel.hidden || roomId !== message.roomId || chat?.getClientRects?.().length===0) unread.set(message.roomId, (unread.get(message.roomId) ?? 0) + 1);
     title(); renderRooms(); if (roomId === message.roomId) updateChatLog(message.roomId);
   }
   async function loadHistory(id, older = false) {
@@ -167,6 +220,7 @@ export function installLobby(api, settings) {
     finally { if (current === generation && seq === roomGeneration && historyMeta.has(id)) { historyMeta.get(id).loading = false; updateHistoryButton(); } }
   }
   async function chooseRoom(id) {
+    panel.setAttribute('data-page','chat');back.hidden=false;
     id = String(id); const changed = roomId !== id; historyController?.abort(); if (historyMeta.has(roomId)) historyMeta.get(roomId).loading = false; roomId = id; ++roomGeneration;
     if (changed) { histories.delete(id); historyMeta.delete(id); }
     unread.set(id, 0); title(); renderRooms(); if (changed || chatRoom !== id) renderChat();
@@ -174,9 +228,12 @@ export function installLobby(api, settings) {
   }
   const field = (form, label, type = 'text', value = '') => { const row = node('label', label), input = node('input'); input.type = type; input.value = value; input.setAttribute('aria-label', label); input.autocomplete = type === 'password' ? 'new-password' : type === 'email' ? 'email' : 'off'; input.maxLength = type === 'password' ? 256 : 254; row.append(input); form.append(row); return input; };
   function renderAuth() {
-    const copy = { login: ['欢迎回到大厅', '与谱师相遇，让创作保持连接。', '登录'], register: ['创建你的账号', '用一个昵称，开始新的交流。', '注册并发送验证码'], verify: ['验证你的邮箱', '输入邮件中的验证码，完成注册。', '验证并进入大厅'], guest: ['先逛一逛', '选择一个昵称，即可加入聊天。', '以游客身份进入'], request: ['找回密码', '我们会向你的邮箱发送重置验证码。', '发送验证码'], reset: ['设置新密码', '填写邮箱验证码和新的密码。', '重置密码'] }[authMode];
+    const copy = { login: ['欢迎回到大厅', '登录后可查看已加入的房间和聊天记录。', '登录'], register: ['创建你的账号', '昵称会显示在房间消息中。', '注册并发送验证码'], verify: ['验证你的邮箱', '输入邮件中的验证码，完成注册。', '验证并进入大厅'], guest: ['先逛一逛', '选择一个昵称，即可加入聊天。', '以游客身份进入'], request: ['找回密码', '我们会向你的邮箱发送重置验证码。', '发送验证码'], reset: ['设置新密码', '填写邮箱验证码和新的密码。', '重置密码'] }[authMode];
     const card = node('section', '', 'lobby-auth-card'), brand = node('div', 'RPEN', 'lobby-brand');
-    card.append(brand, node('h3', copy[0]), node('p', copy[1], 'lobby-auth-description'));
+    brand.append(node('span','++'));
+    const intro=node('div','','lobby-intro');
+    intro.append(brand,node('h3',copy[0]),node('p',copy[1],'lobby-auth-description'),node('small','大厅服务器'),node('code',endpoint.origin));
+    const sheet=node('div','','lobby-sheet');card.append(intro,sheet);
     const form = node('form', '', 'lobby-auth-form'), inputs = {};
     form.setAttribute('data-agent-private', '');
     const changeMode = mode => { if (authBusy) return; invalidate(); if (inputs.email) authEmail = inputs.email.value.trim(); if (inputs.nickname) nickname = inputs.nickname.value.trim().slice(0, 32); authMode = mode; status.textContent = ''; render(); };
@@ -188,11 +245,11 @@ export function installLobby(api, settings) {
     if (['verify', 'reset'].includes(authMode)) { inputs.code = field(form, '邮箱验证码'); inputs.code.autocomplete = 'one-time-code'; inputs.code.required = true; form.append(node('p', '若未收到验证码邮件，请检查垃圾箱或拒收邮件。', 'lobby-field-hint')); }
     let rememberBox;
     if (authMode === 'login' || authMode === 'verify') {
-      const options = node('div', '', 'lobby-auth-options'), label = node('label', '保持登录');
+      const options = node('div', '', 'lobby-auth-options'), label = node('label', '', 'lobby-check');
       rememberBox = node('input'); rememberBox.type = 'checkbox'; rememberBox.checked = remember;
       rememberBox.setAttribute('aria-label', '保持登录');
-      rememberBox.onchange = () => { remember = rememberBox.checked; if (!remember) void forget(); };
-      label.prepend(rememberBox); options.append(label);
+      rememberBox.onchange = () => { rememberRevision++;remember=rememberBox.checked;if(!remember)void forget(); };
+      label.append(rememberBox,node('span','保持登录'));options.append(label);
       if (authMode === 'login') options.append(button('忘记密码？', () => changeMode('request')));
       form.append(options);
     }
@@ -200,21 +257,21 @@ export function installLobby(api, settings) {
     const submit = node('button', authBusy ? '请稍候…' : copy[2], 'lobby-primary'); submit.type = 'submit'; submit.disabled = authBusy; form.append(error, submit);
     form.onsubmit = async event => {
       event.preventDefault(); event.stopPropagation(); if (locked() || authBusy) return;
-      const mode = authMode;
+      const mode = authMode,keepSession=!!rememberBox?.checked;
       if (confirmation && (inputs.password.value.length < 10 || confirmation.value !== inputs.password.value)) { error.textContent = inputs.password.value.length < 10 ? '密码至少需要 10 个字符' : '两次输入的密码不一致'; confirmation.setAttribute('aria-invalid', 'true'); return; }
       const body = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, key === 'password' ? input.value : input.value.trim()]));
       if (inputs.email) authEmail = body.email;
       for (const input of Object.values(inputs)) if (input.type === 'password') input.value = ''; if (confirmation) confirmation.value = '';
       if (mode === 'verify') { if (!registrationId || body.email.toLowerCase() !== registrationEmail) { error.textContent = '请先用自己的邮箱和密码发起注册，再在本窗口验证'; return; } body.registrationId = registrationId; }
       const paths = { guest: 'guest', login: 'login', register: 'register', verify: 'verify', request: 'password/request', reset: 'password/reset' };
-      invalidate(); const current = generation; authBusy = true;for(const input of Object.values(inputs))input.disabled=true;if(confirmation)confirmation.disabled=true; submit.disabled = true; submit.textContent = '请稍候…';
+      invalidate(); const current = generation; authBusy = true;for(const input of Object.values(inputs))input.disabled=true;if(confirmation)confirmation.disabled=true;if(rememberBox)rememberBox.disabled=true;submit.disabled = true; submit.textContent = '请稍候…';
       try {
         const data = await request('/auth/' + paths[mode], { body, authenticated: false }); if (disposed || current !== generation) return;
         const auth = data.auth ?? data;
         if (typeof auth.token === 'string' && auth.user?.id) {
           token = auth.token; user = auth.user; registrationId = ''; registrationEmail = '';
           nickname = String(user.nickname ?? body.nickname ?? '').slice(0, 32);
-          if (mode !== 'guest' && !user.guest && rememberBox?.checked) {
+          if (mode !== 'guest' && !user.guest && keepSession) {
             try { await device.save(token); }
             catch { if (!disposed && current === generation) report(Error('无法加密保存登录状态，本次仍可使用，重启后请重新登录。')); }
           } else await forget();
@@ -222,17 +279,17 @@ export function installLobby(api, settings) {
           persist(); render(); connectSocket(); await refreshRooms();
         }
         else { if (data.verificationRequired) { registrationId = data.registrationId ?? ''; registrationEmail = body.email.toLowerCase(); authMode = 'verify'; } else if (mode === 'request') authMode = 'reset'; else if (mode === 'reset') authMode = 'login'; status.textContent = data.verificationRequired ? '验证码已发送，请验证邮箱。若未收到验证码邮件，请检查垃圾箱或拒收邮件。' : mode === 'request' ? '验证码已发送，请检查邮箱。若未收到验证码邮件，请检查垃圾箱或拒收邮件。' : mode === 'reset' ? '密码已重置，请登录' : '请求已提交，请检查邮箱'; render(); }
-      } catch (failure) { if (current === generation) { report(failure); error.textContent = status.textContent; } } finally { for (const key of Object.keys(body)) body[key] = ''; if (current === generation) { authBusy = false;for(const input of Object.values(inputs))input.disabled=false;if(confirmation)confirmation.disabled=false; submit.disabled = false; submit.textContent = copy[2]; if (!user && authMode !== mode) render(); } }
+      } catch (failure) { if (current === generation) { report(failure); error.textContent = status.textContent; } } finally { for (const key of Object.keys(body)) body[key] = ''; if (current === generation) { authBusy = false;for(const input of Object.values(inputs))input.disabled=false;if(confirmation)confirmation.disabled=false;if(rememberBox)rememberBox.disabled=false;submit.disabled = false; submit.textContent = copy[2]; if (!user && authMode !== mode) render(); } }
     };
-    card.append(form);
+    sheet.append(form);
     const links = node('div', '', 'lobby-auth-links');
     if (authMode === 'login') links.append(node('span', '还没有账号？'), button('注册', () => changeMode('register')), button('游客', () => changeMode('guest')));
     else { links.append(button('返回登录', () => changeMode('login'))); if (authMode === 'verify') links.append(button('重新注册', () => changeMode('register'))); if (authMode === 'reset') links.append(button('重新发送验证码', () => changeMode('request'))); }
-    card.append(links, node('p', authMode === 'guest' ? '游客身份仅保存在本机 · 聊天保留 7 天' : '密码不会保存在本机 · 账号聊天保留 30 天', 'lobby-auth-footnote')); content.append(card);
+    sheet.append(links, node('p', authMode === 'guest' ? '游客仅本次有效 · 聊天保留 7 天' : '本机不保存密码 · 账号聊天保留 30 天', 'lobby-auth-footnote')); content.append(card);
   }
   let historyButton = null;
   function updateHistoryButton() { if (!historyButton || !chatLog) return; const meta = historyMeta.get(roomId); historyButton.hidden = !(meta?.hasMore && (chatLog.scrollTop || 0) <= 40); historyButton.disabled = Boolean(meta?.loading); historyButton.textContent = meta?.loading ? '正在加载…' : '加载历史消息'; }
-  let roomList = null, chat = null, roomCount = null, chatLog = null, chatRoom = '', chatHeading = null;
+  let roomList = null, chat = null, roomCount = null, chatLog = null, chatRoom = '', chatHeading = null,roomFilter=null;
   async function joinRoom(id, password = '') {
     id = String(id).trim(); if (!id) throw Error('请输入房间 ID');
     const current = generation; await request('/rooms/' + encodeURIComponent(id) + '/join', { body: { password } });
@@ -250,21 +307,36 @@ export function installLobby(api, settings) {
       const body = node('div', '', 'lobby-message-body'), meta = node('div', '', 'lobby-message-meta'), time = node('time');
       time.textContent = formatLobbyDate(message.createdAt);
       meta.append(node('strong', name + '：')); if (mine) meta.append(node('span', '我', 'lobby-mine')); meta.append(time); body.append(meta, node('p', String(message.text ?? ''), 'lobby-message-text'));
-      if (message.invite) { const invite = node('div', '', 'lobby-invitation'); invite.append(node('p', '谱面协作邀请（大厅已暂停加入）')); body.append(invite); }
+      if (message.invite) { const invite = node('div', '', 'lobby-invitation'); invite.append(node('p', '旧版邀请不可直接加入，请向房主索取原生邀请。'),button('查看协作',()=>{collaborationOpen=true;renderCollaboration();}));body.append(invite); }
       row.append(avatar, body); rows.push(row);
     }
     chatLog.replaceChildren(...rows); if (!older && atBottom && !historyMeta.get(id)?.historical) chatLog.scrollTop = chatLog.scrollHeight; else restoreLobbyAnchor(chatLog, anchor); updateHistoryButton();
   }
   function renderRooms() {
-    if (!roomList) return; roomList.replaceChildren(node('strong', '已加入'));
-    for (const room of rooms.joined) { const b = button(`${room.name} (${room.memberCount ?? 0})${unread.get(room.id) ? ' · 未读 ' + unread.get(room.id) : ''}`, () => chooseRoom(room.id)); b.setAttribute('aria-current', String(room.id === roomId)); roomList.append(b); }
-    roomList.append(node('strong', '公开房间'));
-    for (const room of rooms.public.filter(r => !rooms.joined.some(j => j.id === r.id))) roomList.append(button(`${room.name} (${room.memberCount ?? 0}) · 加入`, async () => { const password = globalThis.prompt?.('房间密码（无密码可留空）'); if (password === null || disposed) return; await joinRoom(room.id, password ?? ''); }));
+    if(!roomList)return;
+    const filter=(roomFilter?.value??'').trim().toLowerCase();
+    const matches=r=>`${r.name} ${r.id}`.toLowerCase().includes(filter);
+    const joined=rooms.joined.filter(matches),ids=new Set(rooms.joined.map(r=>r.id));
+    const available=rooms.public.filter(r=>!ids.has(r.id)&&matches(r));
+    roomList.replaceChildren(node('strong','已加入'));
+    if(!joined.length)roomList.append(node('p',filter?'无匹配房间':'还没有加入房间','lobby-hint'));
+    for(const room of joined){
+      const b=button(`${room.name} (${room.memberCount??0})`,()=>chooseRoom(room.id));
+      b.setAttribute('aria-current',String(room.id===roomId));
+      if(unread.get(room.id))b.append(node('span',String(unread.get(room.id)),'lobby-unread'));
+      roomList.append(b);
+    }
+    if(available.length)roomList.append(node('strong','公开房间'));
+    for(const room of available)roomList.append(button(`${room.name} (${room.memberCount??0}) · 加入`,()=>{
+      const join=content.querySelector('.lobby-join');join.parentElement.open=true;
+      const id=join.querySelector('input');id.value=room.id;
+      const password=join.querySelector('[type=password]');password.value='';password.focus();
+    }));
   }
   function renderChat() {
     if (!chat) return; chat.replaceChildren(); chatLog = chatHeading = null; chatRoom = roomId;
-    const room = rooms.joined.find(r => r.id === roomId); if (!room) { chat.append(node('p', '选择一个已加入的房间开始聊天')); return; }
-    const channel = node('div', '', 'lobby-channel-header'), channelTitle = node('div', '', 'lobby-channel-title'); chatHeading = node('strong', room.name); channelTitle.append(chatHeading, node('span', '聊天与谱面协作', 'lobby-hint')); channel.append(channelTitle);
+    const room = rooms.joined.find(r => r.id === roomId); if (!room) { panel.setAttribute('data-page','rooms');back.hidden=true;const empty=node('div','','lobby-empty');empty.append(node('h3','选择房间'),node('p','从列表打开会话，或通过房间 ID 加入。'));chat.append(empty);return; }
+    const channel = node('div', '', 'lobby-channel-header'), channelTitle = node('div', '', 'lobby-channel-title'); chatHeading = node('strong', room.name); channelTitle.append(chatHeading); channel.append(channelTitle);
     const identity = node('details', '', 'lobby-room-id'); identity.append(node('summary', '房间信息'), node('code', `房间 ID：${room.id}`), button('复制房间 ID', async () => { if (!globalThis.navigator?.clipboard?.writeText) throw Error('无法访问剪贴板，请手动复制房间 ID'); await globalThis.navigator.clipboard.writeText(room.id); })); const actions = node('div', '', 'lobby-actions'); actions.append(identity, button('离开房间', async () => { const id = roomId, current = generation; await request('/rooms/' + encodeURIComponent(id) + '/leave', { body: {} }); if (current !== generation) return; histories.delete(id); unread.delete(id); if (roomId === id) { roomId = ''; roomGeneration++; renderChat(); } title(); await refreshRooms(); })); actions.append(button('返回最新消息', async () => { historyController?.abort(); ++roomGeneration; histories.delete(roomId); historyMeta.delete(roomId); updateChatLog(roomId); await loadHistory(roomId); })); channel.append(actions); chat.append(channel);
     historyButton = button('加载历史消息', () => loadHistory(roomId, true)); historyButton.className = 'lobby-history-load'; historyButton.hidden = true; chat.append(historyButton);
     chatLog = node('div', '', 'lobby-log'); chatLog.addEventListener('scroll', updateHistoryButton); chatLog.setAttribute('role', 'log'); chat.append(chatLog); updateChatLog(roomId); chatLog.scrollTop = chatLog.scrollHeight;
@@ -272,14 +344,16 @@ export function installLobby(api, settings) {
     form.onsubmit = async event => { event.preventDefault(); event.stopPropagation(); if (locked() || !input.value.trim() || submit.disabled) return; const id = roomId, current = generation, text = input.value.trim(); submit.disabled = true; try { const data = await request('/rooms/' + encodeURIComponent(id) + '/messages', { body: { text } }); if (current !== generation) return; if (input.value.trim() === text) { drafts.delete(id); if (roomId === id && chatRoom === id) input.value = ''; } receive(data.message ?? data); } catch (error) { report(error); } finally { submit.disabled = false; } }; chat.append(form);
   }
   function render() {
+    roomFilter=null;back.hidden=true;panel.setAttribute('data-page',user?'rooms':'auth');
     if (disposed) return; roomList = chat = roomCount = chatLog = chatHeading = null; chatRoom = ''; content.replaceChildren(); content.setAttribute('data-view', user ? 'chat' : 'auth'); renderCollaboration(); if (!user) { renderAuth(); return; }
     const columns = node('div', '', 'lobby-columns'), sidebar = node('aside', '', 'lobby-sidebar'); columns.append(sidebar); content.append(columns);
     const actions = node('div', '', 'lobby-user'); actions.append(node('span', `${user.nickname}${user.guest ? '（游客）' : ''}`), button('个人头像设置', renderAvatarSettings), button('刷新', refreshRooms), button('重连', () => { disconnect(); attempts = 0; connectSocket(); }), button('退出登录', () => { const oldToken = token; invalidate(); token = ''; user = null; void forget(); persist(); render(); status.textContent = '已退出登录'; const c = new AbortController(); controllers.add(c); const timer = setTimeout(() => c.abort(), 10000); fetch(endpoint.api + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + oldToken }, credentials: 'omit', redirect: 'error', signal: c.signal }).catch(() => {}).finally(() => { clearTimeout(timer); controllers.delete(c); }); }));
     roomCount = node('span', `已加入 ${rooms.joined.length} 个房间`, 'lobby-room-count'); actions.append(roomCount); sidebar.append(actions);
+    roomFilter=node('input','','lobby-search');roomFilter.type='search';roomFilter.placeholder='搜索房间名称或 ID';roomFilter.setAttribute('aria-label','搜索房间');roomFilter.oninput=renderRooms;sidebar.append(roomFilter);
     roomList = node('nav', '', 'lobby-rooms'); roomList.setAttribute('aria-label', '大厅房间'); sidebar.append(roomList); const roomTools = node('div', '', 'lobby-room-tools'); sidebar.append(roomTools);
     const join = node('form', '', 'lobby-join'), joinId = field(join, '加入房间 ID'), joinPassword = field(join, '加入房间密码', 'password'), joinButton = node('button', '按 ID 加入'); joinButton.type = 'submit'; join.append(joinButton); join.onsubmit = async event => { event.preventDefault(); event.stopPropagation(); if (locked() || joinButton.disabled) return; const id = joinId.value, password = joinPassword.value; joinPassword.value = ''; joinButton.disabled = true; try { await joinRoom(id, password); } catch (error) { report(error); } finally { joinButton.disabled = false; } }; const joinDetails = node('details'), joinSummary = node('summary', '通过房间 ID 加入（含密码房间）'); joinDetails.append(joinSummary, join); roomTools.append(joinDetails);
     const create = node('form', '', 'lobby-create'), name = field(create, '新房间名称'), password = field(create, '房间密码（可选）', 'password'), make = node('button', '创建房间'); make.type = 'submit'; create.append(make); create.onsubmit = async event => { event.preventDefault(); if (locked() || make.disabled) return; const body = { name: name.value.trim(), password: password.value }; password.value = ''; make.disabled = true; const current = generation; try { const data = await request('/rooms', { body }); if (current !== generation) return; await refreshRooms(); const id = data.room?.id ?? data.id; if (id && current === generation) await chooseRoom(id); } catch (error) { report(error); } finally { body.password = ''; make.disabled = false; } }; const details = node('details'), summary = node('summary', '创建房间'); details.append(summary, create); roomTools.append(details);
-    roomTools.append(node('p', '聊天与谱面协作独立。本版大厅已暂停谱面协作，加入或离开聊天室不会切换谱面。', 'lobby-hint'));
+    joinSummary.textContent='通过 ID 加入';
     chat = node('div', '', 'lobby-chat'); columns.append(chat); renderRooms(); renderChat(); title();
   }
   async function renderAvatarSettings() {
@@ -342,8 +416,8 @@ export function installLobby(api, settings) {
   on(header, 'pointermove', event => { if (!drag || event.pointerId !== drag.id) return; panel.style.left = Math.max(0, Math.min((globalThis.innerWidth || 800) - panel.offsetWidth, event.clientX - drag.x)) + 'px'; panel.style.top = Math.max(0, Math.min((globalThis.innerHeight || 600) - panel.offsetHeight, event.clientY - drag.y)) + 'px'; panel.style.right = panel.style.bottom = 'auto'; });
   const endDrag = () => { const id = drag?.id; drag = null; if (id != null) try { header.releasePointerCapture?.(id); } catch {} }; on(header, 'pointerup', endDrag); on(header, 'pointercancel', endDrag); on(header, 'lostpointercapture', endDrag); cleanups.push(endDrag);
   async function resumeLogin() {
-    const current = generation;
-    const active = () => !disposed && current === generation && remember && authMode === 'login' && !user;
+    const current = generation,revision=rememberRevision;
+    const active = () => !disposed && current === generation && revision===rememberRevision && remember && authMode === 'login' && !user;
     try {
       const saved = await device.load();
       if (!saved || !active()) return;
